@@ -5,7 +5,7 @@ import { isReady, detectProviders, gitBranch, localUser, openHooks, openMcp, ope
 import { loadPrefs, usePrefs } from "./state/prefs";
 import { loadCurrent, loadTrusted, trustProject, loadRecent, openProject, tildePath, type Project } from "./state/projects";
 import { useAgent } from "./state/useAgent";
-import { emptyChat } from "./state/chat";
+import { chatTitle, emptyChat, projectChats } from "./state/chat";
 import { emptyWorkspace, type Workspace } from "./state/editor";
 import { loadTasks, saveTasks, settleTasks, taskChatKey } from "./state/tasks";
 import { Splash } from "./app/Splash";
@@ -64,7 +64,10 @@ export default function App() {
   const storedFp = project ? trusted[project.path] : undefined;
   const trust: "yes" | "no" | "changed" = !storedFp ? "no" : storedFp === configFp ? "yes" : configFp === null ? "no" : "changed";
   const agents = useAgent();
-  const chat = (project && agents.chats[project.path]) || emptyChat;
+  const [activeChats, setActiveChats] = useState<Record<string, string>>({});
+  const recentChats = project ? projectChats(agents.chats, project.path) : [];
+  const chatKey = project ? activeChats[project.path] ?? recentChats[0]?.[0] ?? project.path : "";
+  const chat = agents.chats[chatKey] || emptyChat;
   const projectPath = project?.path;
   const projectTasks = tasks.filter((task) => task.project === projectPath);
   const activeProject = useRef(projectPath);
@@ -113,7 +116,7 @@ export default function App() {
   }, [tasks]);
 
   // La huella se relee al abrir el proyecto y al terminar cada turno (el agente pudo tocar la configuración).
-  const turnRunning = !!chat.turnId || projectTasks.some((task) => task.status === "running");
+  const turnRunning = recentChats.some(([, c]) => !!c.turnId) || projectTasks.some((task) => task.status === "running");
   useEffect(() => {
     let active = true;
     setConfig(null);
@@ -122,6 +125,13 @@ export default function App() {
   }, [project, turnRunning, mode, nav]);
 
   const use = (path: string) => { const r = openProject(path); setProject(r.current); setRecent(r.recent); setNav("chat"); setTaskBoard(false); };
+  const openChat = (key: string) => { if (project) setActiveChats((current) => ({ ...current, [project.path]: key })); setMode("chat"); setNav("chat"); setTaskBoard(false); };
+  const newChat = () => openChat(`chat:${crypto.randomUUID()}`);
+  const deleteChat = (key: string) => {
+    if (agents.chats[key]?.turnId || !window.confirm("Delete this chat and its local history?")) return;
+    agents.removeChat(key);
+    if (key === chatKey) newChat();
+  };
   const pickFolder = async () => { const dir = await openDialog({ directory: true, title: "Open a project", defaultPath: loadPrefs().projectsFolder || undefined }); if (typeof dir === "string") use(dir); };
   const go = (t: NavTarget) => {
     setTaskBoard(false);
@@ -205,6 +215,7 @@ export default function App() {
       )}
     <div className="app-shell" style={nav === "settings" ? { display: "none" } : undefined}>
       {!showingEditor && <Sidebar active={taskBoard ? "board" : nav} go={go} user={prefs.profileName.trim() || user} project={project} recent={recent} openRecent={(p) => use(p.path)}
+        chats={recentChats.map(([key, item]) => ({ key, title: chatTitle(item), running: !!item.turnId }))} activeChat={chatKey} newChat={newChat} openChat={openChat} deleteChat={deleteChat}
         collapsed={collapsed} setCollapsed={setCollapsed} overlay={overlay} setOverlay={setOverlay} />}
       <div className="main-col">
         <header className="topbar">
@@ -265,18 +276,18 @@ export default function App() {
             stop={(task) => agents.stop(taskChatKey(task.id))}
             complete={(task) => setTasks((current) => current.map((item) => item.id === task.id && item.status === "review" ? { ...item, status: "done" } : item))} />
           : nav === "settings" || showingEditor ? null
-          : <Chat key={project?.path} project={project} recent={recent} user={user} providers={providers} open={pickFolder}
+          : <Chat key={chatKey} project={project} recent={recent} user={user} branch={branch} refreshBranch={() => project && gitBranch(project.path).then(setBranch)} providers={providers} open={pickFolder} openSettings={(page) => { setSettingsPage(page); setNav("settings"); }}
             agent={{ chat, trust, hasSharedConfig, skills: skills.filter((skill) => skill.ready).map((skill) => skill.name),
               onTrust,
-              send: (request, autoEdit) => project && agents.send(project.path, request, autoEdit, storedFp),
-              stop: () => project && agents.stop(project.path),
-              retry: (autoEdit) => project && agents.retry(project.path, autoEdit, storedFp) }} openRecent={(p) => use(p.path)} />}
+              send: (request, autoEdit) => project && agents.send(project.path, request, autoEdit, storedFp, false, undefined, chatKey),
+              stop: () => project && agents.stop(chatKey),
+              retry: (autoEdit) => project && agents.retry(project.path, autoEdit, storedFp, chatKey) }} openRecent={(p) => use(p.path)} />}
         {editorOpened && <div className="editor-host" hidden={!showingEditor}>
           <Suspense fallback={<div className="editor-welcome" role="status">Loading editor…</div>}>
             <Editor key={projectPath} project={project} workspace={workspace} update={updateWorkspace} openProject={pickFolder} recent={recent} user={user} openRecent={(p) => use(p.path)} goChat={() => setMode("chat")}
               panels={panels} setPanels={setPanels} chat={chat} branch={branch}
-              ask={(prompt) => project && agents.send(project.path, { provider: chat.lastTurn?.provider ?? "claude", prompt }, false, storedFp)}
-              stop={() => project && agents.stop(project.path)}
+              ask={(prompt) => project && agents.send(project.path, { provider: chat.lastTurn?.provider ?? "claude", prompt }, false, storedFp, false, undefined, chatKey)}
+              stop={() => project && agents.stop(chatKey)}
               status={`${(chat.turnId ? 1 : 0) + projectTasks.filter((t) => t.status === "running").length} active agents · ${providers?.filter(isReady).length ?? 0} providers connected`} />
           </Suspense>
         </div>}

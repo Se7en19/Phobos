@@ -18,13 +18,23 @@ export const providerNames: Record<ProviderId, string> = {
 
 export const detectProviders = () => invoke<ProviderStatus[]>("detect_providers");
 export const gitBranch = (path: string) => invoke<string | null>("git_branch", { path });
+export const gitBranches = (path: string) => invoke<{ local: string[]; remote: string[] }>("git_branches", { path });
+export const gitCheckout = (path: string, branch: string) => invoke<void>("git_checkout", { path, branch });
 export const localUser = () => invoke<string>("local_user");
+
+export type ModelOption = { provider: ProviderId; vendor: string; id: string; label: string };
+export const listModels = () => invoke<ModelOption[]>("list_models");
+export const providerUsage = (provider: ProviderId) => invoke<unknown>("provider_usage", { provider });
 
 export const providerColor = (id: ProviderId) => `var(--provider-${id})`;
 export const isReady = (p: ProviderStatus) => !!p.binary && p.chat_supported && p.signed_in !== false;
 
-export const startTurn = (a: { turnId: string; projectPath: string; provider: ProviderId; prompt: string; sessionId?: string; model?: string; effort?: string; autoEdit: boolean; trustedFingerprint?: string; skill?: string; graphAfterTurn: boolean; boardTask?: boolean }) =>
+export const startTurn = (a: { turnId: string; projectPath: string; provider: ProviderId; prompt: string; sessionId?: string; model?: string; effort?: string; autoEdit: boolean; trustedFingerprint?: string; skill?: string; graphAfterTurn: boolean; boardTask?: boolean; images?: string[] }) =>
   invoke<void>("start_turn", a);
+/** Guarda la imagen pegada en la caché de la app y devuelve su ruta. */
+export const readImage = (path: string) => invoke<ArrayBuffer>("read_image", { path });
+export const openPdf = (path: string) => invoke<void>("open_pdf", { path });
+export const saveImage = async (blob: Blob) => invoke<string>("save_image", new Uint8Array(await blob.arrayBuffer()));
 export const stopTurn = (turnId: string) => invoke<void>("stop_turn", { turnId });
 export type ConfigFile = { file: string; content: string };
 export type ProjectConfig = { files: ConfigFile[]; fingerprint: string; problem: string | null };
@@ -33,6 +43,7 @@ export const projectConfig = (path: string) => invoke<ProjectConfig>("project_co
 export type FileEntry = { name: string; directory: boolean };
 export type DiskDocument = { text: string; revision: string };
 export const listFiles = (project: string, directory: string) => invoke<FileEntry[]>("editor_list", { project, directory });
+export const searchFiles = (project: string, query: string) => invoke<{ path: string; directory: boolean }[]>("editor_search", { project, query });
 export const readDocument = (project: string, path: string) => invoke<DiskDocument>("editor_read", { project, path });
 export const sharedRulesPath = ".phobos/rules.md";
 export const openRules = (project: string) => invoke<DiskDocument>("editor_open_rules", { project });

@@ -4,17 +4,63 @@ import { providerNames, type ProviderId } from "../ipc";
 export type AgentEvent =
   | { kind: "session"; session_id: string }
   | { kind: "text"; text: string }
+  | { kind: "thought"; text: string }
   | { kind: "tool"; name: string; summary: string }
   | { kind: "done"; ok: boolean; error: string | null; cost_usd: number | null; duration_ms: number | null };
 
-export type Tool = { name: string; summary: string };
+export type Tool = { name: string; summary: string; thought?: boolean };
 export type Msg =
-  | { role: "user"; text: string }
+  /** text guarda los marcadores [Pasted text #n +k lines]; pasted, su contenido. files e images son rutas. */
+  | { role: "user"; text: string; images?: string[]; files?: string[]; pasted?: Record<string, string> }
   | { role: "assistant"; provider: ProviderId; text: string; tools: Tool[]; status: "streaming" | "done" | "error"; error?: string; costUsd?: number; durationMs?: number };
 
-export type TurnRequest = { provider: ProviderId; prompt: string; model?: string; effort?: string; planPath?: string; skill?: string };
-export type ChatState = { messages: Msg[]; sessionId?: string; turnId?: string; lastTurn?: TurnRequest };
+/** shown: lo que el chat muestra del turno (texto con marcadores y archivos), no lo que recibe el CLI. */
+export type Shown = { text: string; files: string[]; pasted: Record<string, string> };
+export type TurnRequest = { provider: ProviderId; prompt: string; shown?: Shown; model?: string; effort?: string; images?: string[]; planPath?: string; skill?: string };
+export type ChatState = { messages: Msg[]; sessionId?: string; turnId?: string; lastTurn?: TurnRequest; projectPath?: string; updatedAt?: number };
 export const emptyChat: ChatState = { messages: [] };
+
+/** Los chats antiguos usan la ruta del proyecto como clave. */
+export function projectChats(chats: Record<string, ChatState>, project: string) {
+  return Object.entries(chats).filter(([key, chat]) => !key.startsWith("task:") && (chat.projectPath === project || (!chat.projectPath && key === project)) && chat.messages.length > 0)
+    .sort((a, b) => (b[1].updatedAt ?? 0) - (a[1].updatedAt ?? 0));
+}
+
+export function chatTitle(chat: ChatState) {
+  const first = chat.messages.find((message) => message.role === "user");
+  return first?.text.replace(/\s+/g, " ").trim().slice(0, 70) || "New chat";
+}
+
+export function expandPastedText(text: string, pasted: Record<string, string>) {
+  return text.replace(/\[Pasted text #\d+ \+\d+ lines\]/g, (marker) => pasted[marker] ?? marker);
+}
+
+export function preservesPastedMarkers(before: string, after: string, pasted: Record<string, string>) {
+  let start = 0;
+  while (start < before.length && start < after.length && before[start] === after[start]) start++;
+  let end = before.length, newEnd = after.length;
+  while (end > start && newEnd > start && before[end - 1] === after[newEnd - 1]) { end--; newEnd--; }
+  return Object.keys(pasted).every((marker) => {
+    const at = before.indexOf(marker);
+    if (at < 0) return true;
+    const until = at + marker.length;
+    if (start === end) return start <= at || start >= until;
+    return end <= at || start >= until || (start <= at && end >= until);
+  });
+}
+
+const userMsg = ({ prompt, shown, images }: TurnRequest): Msg => {
+  const pasted = shown && Object.fromEntries(Object.entries(shown.pasted).filter(([marker]) => shown.text.includes(marker)));
+  return {
+    role: "user", text: shown?.text ?? prompt,
+    images: images?.length ? images : undefined,
+    files: shown?.files.length ? shown.files : undefined,
+    pasted: pasted && Object.keys(pasted).length ? pasted : undefined,
+  };
+};
+
+/** Texto completo del mensaje, con lo pegado en su sitio (para el contexto de otro proveedor). */
+export const fullText = (m: Msg) => (m.role === "user" && m.pasted ? expandPastedText(m.text, m.pasted) : m.text);
 
 export function startTurn(s: ChatState, request: TurnRequest, turnId: string): ChatState {
   return {
@@ -22,7 +68,7 @@ export function startTurn(s: ChatState, request: TurnRequest, turnId: string): C
     turnId,
     lastTurn: request,
     sessionId: s.lastTurn?.provider === request.provider ? s.sessionId : undefined,
-    messages: [...s.messages, { role: "user", text: request.prompt }, { role: "assistant", provider: request.provider, text: "", tools: [], status: "streaming" }],
+    messages: [...s.messages, userMsg(request), { role: "assistant", provider: request.provider, text: "", tools: [], status: "streaming" }],
   };
 }
 
@@ -32,6 +78,7 @@ export function applyEvent(s: ChatState, ev: AgentEvent): ChatState {
   if (ev.kind === "session") return { ...s, sessionId: ev.session_id };
   let next: Msg;
   if (ev.kind === "text") next = { ...last, text: last.text + ev.text };
+  else if (ev.kind === "thought") next = { ...last, tools: [...last.tools, { name: "Thought", summary: ev.text, thought: true }] };
   else if (ev.kind === "tool") next = { ...last, tools: [...last.tools, { name: ev.name, summary: ev.summary }] };
   else
     next = {
@@ -54,14 +101,13 @@ export function turnInput(chat: ChatState, request: TurnRequest, retry: boolean)
   // shortcut: recent transcript capped at 16,000 characters, use a summary when longer handoffs need it.
   const context = messages.slice(-12)
     .filter((m) => m.text)
-    .map((m) => `${m.role === "user" ? "User" : providerNames[m.provider]}: ${m.text.slice(-4000)}`)
+    .map((m) => `${m.role === "user" ? "User" : providerNames[m.provider]}: ${fullText(m).slice(-4000)}`)
     .join("\n\n").slice(-16000);
   const plan = planPath ? `\nProject plan: ${planPath}\n` : "";
   return { prompt: `Recent conversation for context:\n${context}\n${plan}\nCurrent request:\n${prompt}`, sessionId };
 }
 
 const HISTORY = "phobos.chats";
-const KEEP = 40;
 
 /** Chats guardados: un turno que quedó a medias vuelve como error, sin turnId vivo. */
 export function restoreChats(raw: unknown): Record<string, ChatState> {
@@ -69,8 +115,10 @@ export function restoreChats(raw: unknown): Record<string, ChatState> {
   if (!raw || typeof raw !== "object") return out;
   for (const [key, c] of Object.entries(raw as Record<string, ChatState>)) {
     if (!Array.isArray(c?.messages)) continue;
-    const messages = c.messages.map((m): Msg => m.role === "assistant" && m.status === "streaming" ? { ...m, status: "error", error: "Interrupted when Phobos closed" } : m);
-    out[key] = { messages, sessionId: c.sessionId, lastTurn: c.lastTurn };
+    const messages = c.messages.map((m): Msg => m.role === "assistant" && m.status === "streaming" ? { ...m, status: "error", error: "Interrupted when Phobos closed" }
+      // Chats de antes guardaban solo cuántas imágenes había, no sus rutas.
+      : m.role === "user" && m.images !== undefined && !Array.isArray(m.images) ? { ...m, images: undefined } : m);
+    out[key] = { messages, sessionId: c.sessionId, lastTurn: c.lastTurn, projectPath: c.projectPath, updatedAt: c.updatedAt };
   }
   return out;
 }
@@ -81,6 +129,6 @@ export const loadChats = () => {
 
 export function saveChats(chats: Record<string, ChatState>) {
   const keep = Object.entries(chats).filter(([key, c]) => !key.startsWith("task:") && c.messages.length)
-    .map(([key, c]) => [key, { ...c, turnId: undefined, messages: c.messages.slice(-KEEP) }]);
-  try { localStorage.setItem(HISTORY, JSON.stringify(Object.fromEntries(keep))); } catch { /* sin persistencia, el chat sigue en memoria */ }
+    .map(([key, c]) => [key, { ...c, turnId: undefined }]);
+  try { localStorage.setItem(HISTORY, JSON.stringify(Object.fromEntries(keep))); return true; } catch { return false; }
 }

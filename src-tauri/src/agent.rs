@@ -13,6 +13,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 pub enum AgentEvent {
     Session { session_id: String },
     Text { text: String },
+    Thought { text: String },
     Tool { name: String, summary: String },
     Done { ok: bool, error: Option<String>, cost_usd: Option<f64>, duration_ms: Option<u64> },
 }
@@ -93,7 +94,8 @@ fn normalize_provider(provider: ProviderId, line: &str) -> Vec<AgentEvent> {
         ProviderId::Claude => normalize_claude(&v),
         ProviderId::Codex => match v["type"].as_str() {
             Some("thread.started") => session(&v["thread_id"]),
-            Some("item.completed") if v["item"]["type"] == "agent_message" => response(&v["item"]["text"]),
+            Some("item.completed") if v["item"]["type"] == "reasoning" => v["item"]["text"].as_str().filter(|s| !s.is_empty()).map(|s| vec![AgentEvent::Thought { text: s.into() }]).unwrap_or_default(),
+            Some("item.completed") if v["item"]["type"] == "agent_message" => v["item"]["text"].as_str().filter(|s| !s.is_empty()).map(|s| vec![AgentEvent::Text { text: format!("{s}\n\n") }]).unwrap_or_default(),
             Some("item.started") if v["item"]["type"] == "command_execution" => vec![AgentEvent::Tool {
                 name: "Shell".into(), summary: tool_summary(&v["item"]),
             }],
@@ -218,11 +220,28 @@ fn effort_level<'a>(effort: Option<&'a str>, allowed: &[&str]) -> Option<&'a str
     effort.filter(|level| allowed.contains(level))
 }
 
+#[cfg(test)]
 fn build_provider_command(
     provider: ProviderId, bin: std::path::PathBuf, project_path: &str, prompt: &str,
     session_id: Option<&str>, model: Option<&str>, effort: Option<&str>, auto_edit: bool, approved: Option<&ProjectConfig>,
     board_task: bool,
 ) -> Result<Command, String> {
+    build_provider_command_with(provider, bin, project_path, prompt, session_id, model, effort, auto_edit, approved, board_task, &[])
+}
+
+/// `images`: archivos ya validados de la carpeta de adjuntos. Codex y OpenCode los reciben como adjuntos;
+/// Claude Code, por ruta en el prompt y con esa carpeta como directorio permitido.
+fn build_provider_command_with(
+    provider: ProviderId, bin: std::path::PathBuf, project_path: &str, prompt: &str,
+    session_id: Option<&str>, model: Option<&str>, effort: Option<&str>, auto_edit: bool, approved: Option<&ProjectConfig>,
+    board_task: bool, images: &[std::path::PathBuf],
+) -> Result<Command, String> {
+    let with_paths;
+    let prompt = if provider == ProviderId::Claude && !images.is_empty() {
+        let list: Vec<_> = images.iter().map(|p| p.display().to_string()).collect();
+        with_paths = format!("{prompt}\n\nAttached images (open each one with your Read tool):\n{}", list.join("\n"));
+        with_paths.as_str()
+    } else { prompt };
     if session_id.is_some_and(|s| {
         !s.starts_with(|c: char| c.is_ascii_alphanumeric())
             || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
@@ -243,15 +262,18 @@ fn build_provider_command(
             }
             if let Some(model) = model { cmd.arg(format!("--model={model}")); }
             if let Some(level) = effort_level(effort, &["low", "medium", "high", "xhigh", "max"]) { cmd.arg(format!("--effort={level}")); }
+            if let Some(dir) = images.first().and_then(|p| p.parent()) { cmd.arg(format!("--add-dir={}", dir.display())); }
         }
         ProviderId::Codex => {
-            cmd.args(["exec", "--config", "approval_policy=\"never\"", "--json", "--sandbox", "read-only", "--skip-git-repo-check"]);
+            let sandbox = if auto_edit && !board_task { "workspace-write" } else { "read-only" };
+            cmd.args(["exec", "--config", "approval_policy=\"never\"", "--json", "--sandbox", sandbox, "--skip-git-repo-check"]);
             if let Some(config) = approved {
                 mcp::configure(&mut cmd, provider, project_path, &config.mcp_servers()?);
             }
             if let Some(model) = model { cmd.arg(format!("--model={model}")); }
             if let Some(level) = effort_level(effort, &["low", "medium", "high", "xhigh"]) { cmd.args(["--config", &format!("model_reasoning_effort=\"{level}\"")]); }
             if let Some(id) = session_id { cmd.args(["resume", id]); }
+            for image in images { cmd.arg("--image").arg(image); }
             cmd.args(["--", prompt]);
         }
         ProviderId::Command => {
@@ -265,6 +287,7 @@ fn build_provider_command(
                 .env("OPENCODE_DISABLE_PROJECT_CONFIG", "1");
             if let Some(model) = model { cmd.arg(format!("--model={model}")); }
             if let Some(id) = session_id { cmd.args(["--session", id]); }
+            for image in images { cmd.arg("--file").arg(image); }
             cmd.args(["--", prompt]);
         }
     }
@@ -302,8 +325,15 @@ pub async fn start_turn(
     skill: Option<String>,
     graph_after_turn: bool,
     board_task: Option<bool>,
+    images: Option<Vec<String>>,
 ) -> Result<(), String> {
     let board_task = board_task.unwrap_or(false);
+    let images = images.unwrap_or_default();
+    if images.len() > 6 { return Err("Attach at most 6 images per message".into()); }
+    if !images.is_empty() && (board_task || provider == ProviderId::Command) {
+        return Err(format!("{} cannot read pasted images", provider.name()));
+    }
+    let images = if images.is_empty() { vec![] } else { crate::attachments::checked(&crate::attachments::dir(&app)?, &images)? };
     if board_task && (auto_edit || session_id.is_some()) {
         return Err("Board tasks require a fresh planning or read-only session".into());
     }
@@ -365,7 +395,8 @@ pub async fn start_turn(
         let config = read_config(&path);
         let trusted = config.is_trusted(trusted_fingerprint.as_deref());
         let prompt = apply_shared_rules(apply_skill(prompt, &config, trusted, skill.as_deref())?, &config, trusted);
-        let cmd = build_provider_command(provider, bin, &path, &prompt, session_id.as_deref(), model.as_deref(), effort.as_deref(), auto_edit, trusted.then_some(&config), board_task)?;
+        let prompt = if session_id.is_none() { format!("Work efficiently: inspect only relevant context, reuse existing code, keep tool output and replies concise, and preserve correctness.\n\n{prompt}") } else { prompt };
+        let cmd = build_provider_command_with(provider, bin, &path, &prompt, session_id.as_deref(), model.as_deref(), effort.as_deref(), auto_edit, trusted.then_some(&config), board_task, &images)?;
         if let Some((sandbox, project)) = workspace {
             return Ok(board_workspace_command(cmd, &sandbox, &project));
         }
@@ -607,13 +638,14 @@ mod tests {
 
     #[test]
     fn provider_streams_map_to_the_same_events() {
+        assert_eq!(normalize_provider(ProviderId::Codex, r#"{"type":"item.completed","item":{"type":"reasoning","text":"Inspect the code"}}"#), vec![AgentEvent::Thought { text: "Inspect the code".into() }]);
         let codex = |line| normalize_provider(ProviderId::Codex, line);
         let command = |line| normalize_provider(ProviderId::Command, line);
         let opencode = |line| normalize_provider(ProviderId::Opencode, line);
         assert_eq!(codex(r#"{"type":"thread.started","thread_id":"codex-id"}"#),
             vec![AgentEvent::Session { session_id: "codex-id".into() }]);
         assert_eq!(codex(r#"{"type":"item.completed","item":{"type":"agent_message","text":"hola"}}"#),
-            vec![AgentEvent::Text { text: "hola".into() }]);
+            vec![AgentEvent::Text { text: "hola\n\n".into() }]);
         assert!(matches!(codex(r#"{"type":"turn.completed"}"#).as_slice(), [AgentEvent::Done { ok: true, .. }]));
         assert_eq!(command(r#"{"type":"event","event":{"type":"tool_running","toolName":"read_file","description":"Read the plan"}}"#),
             vec![AgentEvent::Tool { name: "read_file".into(), summary: "Read the plan".into() }]);
@@ -627,17 +659,18 @@ mod tests {
     }
 
     #[test]
-    fn provider_commands_keep_restricted_modes_when_resuming() {
-        let build = |provider| build_provider_command(provider, "cli".into(), ".", "--help", Some("sess_1"), None, None, true, None, false).unwrap();
+    fn provider_commands_resume_with_expected_modes() {
+        let build = |provider, auto_edit| build_provider_command(provider, "cli".into(), ".", "--help", Some("sess_1"), None, None, auto_edit, None, false).unwrap();
         let args = |command: &Command| command.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
-        let codex = args(&build(ProviderId::Codex));
-        assert!(codex.windows(2).any(|w| w == ["--sandbox", "read-only"]));
+        let codex = args(&build(ProviderId::Codex, true));
+        assert!(codex.windows(2).any(|w| w == ["--sandbox", "workspace-write"]));
         assert!(codex.ends_with(&["resume".into(), "sess_1".into(), "--".into(), "--help".into()]));
-        let command = args(&build(ProviderId::Command));
+        assert!(args(&build(ProviderId::Codex, false)).windows(2).any(|w| w == ["--sandbox", "read-only"]));
+        let command = args(&build(ProviderId::Command, true));
         assert!(command.windows(2).any(|w| w == ["--permission-mode", "plan"]));
         assert!(!command.iter().any(|arg| arg == "--trust"));
         assert_eq!(command.last().unwrap(), "--print=--help");
-        let opencode = build(ProviderId::Opencode);
+        let opencode = build(ProviderId::Opencode, true);
         assert!(args(&opencode).contains(&"--standalone".into()));
         assert_eq!(opencode.get_envs().find(|(key, _)| *key == "OPENCODE_DISABLE_PROJECT_CONFIG").and_then(|(_, value)| value), Some("1".as_ref()));
         assert!(!ProviderId::Opencode.chat_supported(Some("2.0.25")));
@@ -779,6 +812,22 @@ mod tests {
         std::fs::write(repo.join("opencode.json"), "{}").unwrap();
         assert!(opencode_project_code(&repo.join("app")).unwrap().contains("opencode.json"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn images_reach_each_provider_in_its_own_way() {
+        let img = [std::path::PathBuf::from("/cache/attachments/a.png")];
+        let args = |p| build_provider_command_with(p, "cli".into(), ".", "look", None, None, None, false, None, false, &img).unwrap()
+            .get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let codex = args(ProviderId::Codex);
+        let at = codex.iter().position(|a| a == "--image").unwrap();
+        assert_eq!(codex[at + 1], "/cache/attachments/a.png");
+        assert!(at < codex.iter().position(|a| a == "--").unwrap());
+        let claude = args(ProviderId::Claude);
+        assert!(claude.contains(&"--add-dir=/cache/attachments".to_string()));
+        assert!(claude.iter().any(|a| a.contains("/cache/attachments/a.png") && a.starts_with("look")));
+        let opencode = args(ProviderId::Opencode);
+        assert_eq!(opencode[opencode.iter().position(|a| a == "--file").unwrap() + 1], "/cache/attachments/a.png");
     }
 
     #[test]

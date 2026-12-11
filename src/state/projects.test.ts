@@ -24,6 +24,6 @@ test("timeAgo y tildePath", () => {
   expect(timeAgo(now - 2 * 3_600_000, now)).toBe("2h ago");
   expect(timeAgo(now - 30 * 3_600_000, now)).toBe("Yesterday");
   expect(timeAgo(now - 4 * 86_400_000, now)).toBe("4d ago");
-  expect(tildePath("/home/relka/dev/x", "relka")).toBe("~/dev/x");
-  expect(tildePath("/home/relkab/x", "relka")).toBe("/home/relkab/x");
+  expect(tildePath("/home/alex/dev/x", "alex")).toBe("~/dev/x");
+  expect(tildePath("/home/alexb/x", "alex")).toBe("/home/alexb/x");
 });

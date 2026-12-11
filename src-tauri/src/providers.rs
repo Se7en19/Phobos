@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ProviderId {
     Codex,
@@ -133,21 +133,144 @@ pub async fn detect_providers() -> Vec<ProviderStatus> {
     .unwrap_or_default()
 }
 
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct ModelOption {
+    pub provider: ProviderId,
+    /// Quien fabrica el modelo (anthropic, openai, google…): agrupa la lista.
+    pub vendor: String,
+    pub id: String,
+    pub label: String,
+}
+
+fn option(provider: ProviderId, vendor: &str, id: &str, label: &str) -> ModelOption {
+    ModelOption { provider, vendor: vendor.into(), id: id.into(), label: label.into() }
+}
+
+/// `opencode models` imprime `proveedor/modelo` por línea.
+pub fn parse_opencode_models(out: &str) -> Vec<ModelOption> {
+    out.lines().filter_map(|l| {
+        let l = l.trim();
+        let (vendor, name) = l.split_once('/')?;
+        let ok = |s: &str| !s.is_empty() && s.len() <= 120 && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.:".contains(c));
+        (ok(vendor) && ok(name)).then(|| option(ProviderId::Opencode, vendor, l, name))
+    }).collect()
+}
+
+/// `~/.codex/models_cache.json` lo escribe Codex: solo los modelos que él mismo lista.
+pub fn parse_codex_models(json: &str) -> Vec<ModelOption> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else { return vec![] };
+    v["models"].as_array().into_iter().flatten().filter(|m| m["visibility"] == "list").filter_map(|m| {
+        let slug = m["slug"].as_str()?;
+        let label = m["display_name"].as_str().unwrap_or(slug);
+        Some(option(ProviderId::Codex, "openai", slug, label))
+    }).collect()
+}
+
+#[tauri::command]
+pub async fn list_models() -> Vec<ModelOption> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let mut all = vec![
+            option(ProviderId::Claude, "anthropic", "claude-fable-5-2", "Fable 5.2"),
+            option(ProviderId::Claude, "anthropic", "claude-opus-5-5", "Opus 5.5"),
+            option(ProviderId::Claude, "anthropic", "claude-sonnet-5-5", "Sonnet 5.5"),
+            option(ProviderId::Claude, "anthropic", "claude-haiku-5-5", "Haiku 5.5"),
+        ];
+        if let Some(home) = std::env::var_os("HOME") {
+            if let Ok(json) = std::fs::read_to_string(PathBuf::from(home).join(".codex/models_cache.json")) {
+                all.extend(parse_codex_models(&json));
+            }
+        }
+        if let Some(bin) = ProviderId::Opencode.binary() {
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || { let _ = tx.send(Command::new(bin).arg("models").stdin(Stdio::null()).output()); });
+            if let Some(out) = rx.recv_timeout(Duration::from_secs(5)).ok().and_then(|r| r.ok()).filter(|o| o.status.success()) {
+                all.extend(parse_opencode_models(&String::from_utf8_lossy(&out.stdout)));
+            }
+        }
+        all
+    })
+    .await
+    .unwrap_or_default()
+}
+
+fn git(path: &str, args: &[&str]) -> Result<String, String> {
+    let out = Command::new("git").arg("-C").arg(path).args(args).stdin(Stdio::null()).output().map_err(|e| format!("Could not run git: {e}"))?;
+    if out.status.success() { return Ok(String::from_utf8_lossy(&out.stdout).into_owned()); }
+    Err(String::from_utf8_lossy(&out.stderr).trim().chars().take(300).collect())
+}
+
+fn refs(path: &str, prefix: &str) -> Result<Vec<String>, String> {
+    Ok(git(path, &["for-each-ref", "--format=%(refname)", "--sort=-committerdate", prefix])?
+        .lines().filter(|l| !l.ends_with("/HEAD")).filter_map(|l| l.strip_prefix(prefix)?.strip_prefix('/')).map(str::to_string).collect())
+}
+
+#[derive(Serialize, Default)]
+pub struct Branches {
+    local: Vec<String>,
+    /// Como `origin/feature`; reflejan el último `git fetch`, aquí no se toca la red.
+    remote: Vec<String>,
+}
+
+#[tauri::command]
+pub async fn git_branches(path: String) -> Branches {
+    tauri::async_runtime::spawn_blocking(move || Branches {
+        local: refs(&path, "refs/heads").unwrap_or_default(),
+        remote: refs(&path, "refs/remotes").unwrap_or_default(),
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// Cambia a una rama que ya existe; una remota crea su rama local de seguimiento. Git se niega si hay cambios que se pisarían.
+#[tauri::command]
+pub async fn git_checkout(path: String, branch: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let missing = || "That branch does not exist".to_string();
+        if branch.starts_with('-') { return Err(missing()); }
+        if refs(&path, "refs/heads")?.contains(&branch) { return git(&path, &["switch", &branch]).map(|_| ()); }
+        if !refs(&path, "refs/remotes")?.contains(&branch) { return Err(missing()); }
+        match branch.split_once('/') {
+            Some((_, name)) if refs(&path, "refs/heads")?.iter().any(|b| b == name) => git(&path, &["switch", name]).map(|_| ()),
+            _ => git(&path, &["switch", "--track", &branch]).map(|_| ()),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub fn git_branch(path: String) -> Option<String> {
-    let head = std::fs::read_to_string(Path::new(&path).join(".git/HEAD")).ok()?;
+    let dot = Path::new(&path).join(".git");
+    let git_dir = match std::fs::read_to_string(&dot) {
+        Ok(f) => dot.parent()?.join(f.trim().strip_prefix("gitdir:")?.trim()),
+        Err(_) => dot,
+    };
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
     let head = head.trim();
     Some(head.strip_prefix("ref: refs/heads/").map_or_else(|| head.chars().take(7).collect(), str::to_string))
 }
 
 #[tauri::command]
 pub fn local_user() -> String {
-    std::env::var("USER").unwrap_or_else(|_| "you".into())
+    // Una app lanzada desde el menú puede no heredar $USER: el nombre de la carpeta personal es el respaldo.
+    std::env::var("USER").or_else(|_| std::env::var("LOGNAME")).ok().filter(|u| !u.is_empty())
+        .or_else(|| std::env::var_os("HOME").and_then(|h| Path::new(&h).file_name().map(|n| n.to_string_lossy().into_owned())))
+        .unwrap_or_else(|| "you".into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_lists_parse_and_reject_junk() {
+        let o = parse_opencode_models("opencode/big-pickle\nanthropic/claude-haiku-5-5\n\nnot a model\nbad/we ird\n");
+        assert_eq!(o.len(), 2);
+        assert_eq!((o[1].vendor.as_str(), o[1].id.as_str(), o[1].label.as_str()), ("anthropic", "anthropic/claude-haiku-5-5", "claude-haiku-5-5"));
+        let c = parse_codex_models(r#"{"models":[{"slug":"gpt-6-sol","display_name":"GPT-6 Sol","visibility":"list"},{"slug":"x","visibility":"hide"}]}"#);
+        assert_eq!(c, vec![option(ProviderId::Codex, "openai", "gpt-6-sol", "GPT-6 Sol")]);
+        assert!(parse_codex_models("nope").is_empty());
+    }
 
     #[test]
     fn parse_version_takes_last_semver() {
@@ -167,6 +290,29 @@ mod tests {
         std::fs::write(dir.join(".git/HEAD"), "0123456789abcdef\n").unwrap();
         assert_eq!(git_branch(dir.display().to_string()).as_deref(), Some("0123456"));
         assert_eq!(git_branch("/nonexistent-phobos".into()), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn checkout_only_switches_to_existing_local_branches() {
+        let dir = std::env::temp_dir().join(format!("phobos-switch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.display().to_string();
+        for args in [&["init", "-q", "-b", "main"][..], &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"], &["branch", "feat/a"]] { git(&p, args).unwrap(); }
+        assert_eq!(refs(&p, "refs/heads").unwrap().len(), 2);
+        let run = |b: &str| tauri::async_runtime::block_on(git_checkout(p.clone(), b.into()));
+        assert!(run("feat/a").is_ok());
+        assert_eq!(git(&p, &["branch", "--show-current"]).unwrap().trim(), "feat/a");
+        assert!(run("nope").is_err());
+        assert!(run("--detach").is_err());
+        // Una remota nueva crea su rama local de seguimiento.
+        git(&p, &["remote", "add", "origin", "/nonexistent-remote"]).unwrap();
+        git(&p, &["update-ref", "refs/remotes/origin/feat/b", "HEAD"]).unwrap();
+        git(&p, &["update-ref", "refs/remotes/origin/HEAD", "HEAD"]).unwrap();
+        assert_eq!(refs(&p, "refs/remotes").unwrap(), vec!["origin/feat/b".to_string()]);
+        assert!(run("origin/feat/b").is_ok());
+        assert_eq!(git(&p, &["branch", "--show-current"]).unwrap().trim(), "feat/b");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -1,4 +1,5 @@
 mod agent;
+mod attachments;
 mod checkpoint;
 mod editor;
 mod graph;
@@ -7,6 +8,7 @@ mod mcp;
 mod plugins;
 mod providers;
 mod terminal;
+mod usage;
 
 use tauri::Manager;
 
@@ -18,7 +20,14 @@ pub fn run() {
         .manage(graph::GraphTasks::default())
         .invoke_handler(tauri::generate_handler![
             providers::detect_providers,
+            attachments::save_image,
+            attachments::read_image,
+            attachments::open_pdf,
+            providers::list_models,
+            usage::provider_usage,
             providers::git_branch,
+            providers::git_branches,
+            providers::git_checkout,
             providers::local_user,
             providers::app_info,
             providers::open_app_folder,
@@ -26,6 +35,7 @@ pub fn run() {
             agent::stop_turn,
             agent::project_config,
             editor::editor_list,
+            editor::editor_search,
             editor::editor_read,
             editor::editor_save,
             editor::editor_open_rules,

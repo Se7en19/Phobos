@@ -1,6 +1,6 @@
 import { useId, useRef, type ReactNode } from "react";
 
-export type MenuItem = { label: string; hint?: string; danger?: boolean; onSelect: () => void };
+export type MenuItem = { label: string; hint?: string; danger?: boolean; disabled?: boolean; onSelect: () => void };
 
 const anchored = () => CSS.supports("position-area", "block-end");
 
@@ -8,7 +8,7 @@ const anchored = () => CSS.supports("position-area", "block-end");
  * Menú desplegable con popover nativo (Esc y clic fuera lo cierran solos).
  * WebKit no tiene focusgroup: flechas, Home y End van por script, con role=menu/menuitem.
  */
-export function Menu({ label, items, extra }: { label: string; items: MenuItem[]; extra?: ReactNode }) {
+export function Menu({ label, items, extra, triggerContent, triggerClassName }: { label: string; items: MenuItem[]; extra?: ReactNode; triggerContent?: ReactNode; triggerClassName?: string }) {
   const id = useId().replace(/:/g, "");
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -47,18 +47,18 @@ export function Menu({ label, items, extra }: { label: string; items: MenuItem[]
 
   return (
     <div className="menu-anchor">
-      <button ref={trigger} type="button" className="btn btn-secondary" aria-haspopup="menu" aria-expanded="false"
+      <button ref={trigger} type="button" className={triggerClassName ?? "btn btn-secondary"} aria-label={triggerContent ? label : undefined} aria-haspopup="menu" aria-expanded="false"
         popoverTarget={`m-${id}`} style={{ anchorName } as React.CSSProperties}
         onPointerDown={() => (byPointer.current = true)}
         onKeyDown={(e) => e.key === "ArrowDown" && (e.preventDefault(), trigger.current?.click())}>
-        {label}
+        {triggerContent ?? label}
       </button>
       <div ref={menu} id={`m-${id}`} popover="auto" role="menu" aria-label={label} className="menu-popover"
         style={{ positionAnchor: anchorName } as React.CSSProperties} onToggle={onToggle} onKeyDown={onKeyDown}>
         {items.map((it, n) => (
           <span key={it.label} style={{ display: "contents" }}>
             {it.danger && n > 0 && <hr aria-hidden="true" className="menu-sep" style={{ border: 0 }} />}
-            <button type="button" role="menuitem" className={`menu-item${it.danger ? " is-danger" : ""}`}
+            <button type="button" role="menuitem" disabled={it.disabled} className={`menu-item${it.danger ? " is-danger" : ""}`}
               onPointerMove={(e) => e.currentTarget.focus()} onClick={() => select(it)}>
               <span>{it.label}</span>
               {it.hint && <span aria-hidden="true" className="font-mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>{it.hint}</span>}

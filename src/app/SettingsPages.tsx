@@ -7,7 +7,7 @@ import {
   appInfo, graphStatus, isReady, listFiles, openAppFolder, providerColor, providerNames, refreshGraph, terminalShells,
   type AppInfo, type GraphStatus, type ProviderId, type ProviderStatus,
 } from "../ipc";
-import { COMMANDS, resetPrefs, updatePrefs, usePrefs, type Effort, type ModelPref, type Prefs } from "../state/prefs";
+import { COMMANDS, EFFORTS, resetPrefs, updatePrefs, usePrefs, type Effort, type ModelPref, type Prefs } from "../state/prefs";
 import { caps, comboFrom, comboOf, type CommandId } from "../state/keys";
 import { clearLog, log, useLog, type Level } from "../state/log";
 import { clearUsage, lastWeek, useUsage } from "../state/usage";
@@ -170,10 +170,6 @@ export function Language() {
 }
 
 /* ---------- Models & defaults ---------- */
-const EFFORTS: Record<ProviderId, Effort[]> = {
-  claude: ["low", "medium", "high", "xhigh", "max"], codex: ["low", "medium", "high", "xhigh"], opencode: [], command: [],
-};
-
 export function Models({ providers }: PageProps) {
   const saved = usePrefs();
   const [chat, setChat] = useState(saved.defaultChat);

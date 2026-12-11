@@ -3,6 +3,7 @@ import { Icon } from "../ui/Icon";
 import type { IconName } from "../ui/icons";
 import { Mark } from "../ui/Mark";
 import type { Project } from "../state/projects";
+import { Menu } from "../ui/Menu";
 
 export type NavTarget = "chat" | "agents" | "workspaces" | "integrations" | "board" | "settings";
 
@@ -13,6 +14,11 @@ type Props = {
   project: Project | null;
   recent: Project[];
   openRecent: (p: Project) => void;
+  chats: { key: string; title: string; running: boolean }[];
+  activeChat: string;
+  newChat: () => void;
+  openChat: (key: string) => void;
+  deleteChat: (key: string) => void;
   collapsed: boolean;
   setCollapsed: (v: boolean) => void;
   overlay: boolean;
@@ -70,7 +76,7 @@ export function Sidebar(p: Props) {
           <div className="scroll-area" style={{ padding: "12px 8px" }}>
             <nav aria-label="Primary" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
               {NAV.map(([t, label, icon]) => (
-                <NavRow key={t} on={() => go(t)} active={p.active === t} icon={<Icon name={icon} />}>{label}</NavRow>
+                <NavRow key={t} on={() => t === "chat" ? (p.setOverlay(false), p.newChat()) : go(t)} active={p.active === t} icon={<Icon name={icon} />}>{label}</NavRow>
               ))}
             </nav>
 
@@ -88,8 +94,13 @@ export function Sidebar(p: Props) {
 
             {p.project && (
               <>
-                <div className="section-label">Recent</div>
-                <div style={{ padding: "4px 8px", fontSize: 13, color: "var(--text-muted)" }}>No chats yet</div>
+                <div className="recent-chats-heading"><span className="section-label">Recent</span><button type="button" className="recent-chat-action" aria-label="New chat" title="New chat" onClick={() => { p.setOverlay(false); p.newChat(); }}><Icon name="plus" size={14} /></button></div>
+                {p.chats.length === 0 ? <div style={{ padding: "4px 8px", fontSize: 13, color: "var(--text-muted)" }}>No chats yet</div> : p.chats.map((chat) => (
+                  <div key={chat.key} className={`recent-chat${p.activeChat === chat.key && p.active === "chat" ? " is-active" : ""}`}>
+                    <button type="button" className="recent-chat-open" aria-current={p.activeChat === chat.key && p.active === "chat" ? "page" : undefined} title={chat.title} onClick={() => { p.setOverlay(false); p.openChat(chat.key); }}>{chat.title}</button>
+                    <Menu label={`Options for ${chat.title}`} triggerClassName="recent-chat-action" triggerContent={<Icon name="more-horizontal" size={16} />} items={[{ label: "Delete chat", danger: true, disabled: chat.running, onSelect: () => p.deleteChat(chat.key) }]} />
+                  </div>
+                ))}
               </>
             )}
           </div>
@@ -117,7 +128,7 @@ export function Sidebar(p: Props) {
           </button>
           <div style={{ width: 24, height: 1, background: "var(--border)", margin: "2px 0" }} />
           {NAV.map(([t, label, icon]) => (
-            <button key={t} type="button" title={label} aria-label={label} className={`rail-btn${p.active === t ? " is-active" : ""}`} onClick={() => go(t)}>
+            <button key={t} type="button" title={label} aria-label={label} className={`rail-btn${p.active === t ? " is-active" : ""}`} onClick={() => t === "chat" ? (p.setOverlay(false), p.newChat()) : go(t)}>
               <Icon name={icon} />
             </button>
           ))}

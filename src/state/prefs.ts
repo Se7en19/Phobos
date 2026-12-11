@@ -3,6 +3,9 @@ import { useSyncExternalStore } from "react";
 export type ThemePref = "system" | "light" | "dark";
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export type ModelPref = { model: string; effort: Effort };
+export const EFFORTS: Record<"claude" | "codex" | "opencode" | "command", Effort[]> = {
+  claude: ["low", "medium", "high", "xhigh", "max"], codex: ["low", "medium", "high", "xhigh"], opencode: [], command: [],
+};
 export type Prefs = {
   theme: ThemePref; accent: string | null; reduceMotion: boolean;
   density: "comfortable" | "compact"; sidebar: "left" | "right";
