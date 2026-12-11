@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { detectProviders, gitBranch, localUser, type ProviderStatus } from "./ipc";
 import { loadPrefs } from "./state/prefs";
-import { loadCurrent, loadRecent, openProject, tildePath, type Project } from "./state/projects";
+import { loadCurrent, loadTrusted, trustProject, loadRecent, openProject, tildePath, type Project } from "./state/projects";
 import { useAgent } from "./state/useAgent";
 import { emptyChat } from "./state/chat";
 import { Splash } from "./app/Splash";
@@ -32,6 +32,8 @@ export default function App() {
   const [user, setUser] = useState("you");
   const [collapsed, setCollapsed] = useState(false);
   const [overlay, setOverlay] = useState(false);
+  const [trusted, setTrusted] = useState<string[]>(loadTrusted);
+  const isTrusted = !!project && trusted.includes(project.path);
   const agents = useAgent();
   const chat = (project && agents.chats[project.path]) || emptyChat;
 
@@ -99,10 +101,10 @@ export default function App() {
           : taskBoard ? <Placeholder title="Task board" phase="phase 7" />
           : mode === "editor" ? <Placeholder title="Editor mode" phase="phase 5" />
           : <Chat project={project} recent={recent} user={user} providers={providers} open={pickFolder}
-            agent={{ chat,
-              send: (prompt, autoEdit) => project && agents.send(project.path, prompt, autoEdit, chat.sessionId),
+            agent={{ chat, trusted: isTrusted, trust: () => project && setTrusted(trustProject(project.path)),
+              send: (prompt, autoEdit) => project && agents.send(project.path, prompt, autoEdit, isTrusted, chat.sessionId),
               stop: () => project && agents.stop(project.path),
-              retry: (autoEdit) => project && agents.retry(project.path, autoEdit) }} openRecent={(p) => use(p.path)} />}
+              retry: (autoEdit) => project && agents.retry(project.path, autoEdit, isTrusted) }} openRecent={(p) => use(p.path)} />}
       </div>
     </div>
   );

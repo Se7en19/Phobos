@@ -20,12 +20,12 @@ export function useAgent() {
     return () => { off.then((f) => f()); };
   }, []);
 
-  const send = useCallback(async (path: string, prompt: string, autoEdit: boolean, sessionId?: string) => {
+  const send = useCallback(async (path: string, prompt: string, autoEdit: boolean, trusted: boolean, sessionId?: string) => {
     const turnId = crypto.randomUUID();
     turnProject.current.set(turnId, path);
     setChats((c) => ({ ...c, [path]: startTurn(c[path] ?? emptyChat, prompt, turnId) }));
     try {
-      await ipcStart({ turnId, projectPath: path, prompt, sessionId, autoEdit });
+      await ipcStart({ turnId, projectPath: path, prompt, sessionId, autoEdit, trusted });
     } catch (e) {
       turnProject.current.delete(turnId);
       setChats((c) => ({ ...c, [path]: applyEvent(c[path] ?? emptyChat, { kind: "done", ok: false, error: String(e), cost_usd: null, duration_ms: null }) }));
@@ -37,10 +37,10 @@ export function useAgent() {
     if (id) stopTurn(id);
   }, [chats]);
 
-  const retry = useCallback((path: string, autoEdit: boolean) => {
+  const retry = useCallback((path: string, autoEdit: boolean, trusted: boolean) => {
     const c = chats[path];
     const p = c && lastPrompt(c);
-    if (p) send(path, p, autoEdit, c.sessionId);
+    if (p) send(path, p, autoEdit, trusted, c.sessionId);
   }, [chats, send]);
 
   return { chats, send, stop, retry };

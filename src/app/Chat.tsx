@@ -38,7 +38,7 @@ function NoProject({ recent, user, open, openRecent }: { recent: Project[]; user
   );
 }
 
-type Agent = { chat: ChatState; send: (prompt: string, autoEdit: boolean) => void; stop: () => void; retry: (autoEdit: boolean) => void };
+type Agent = { chat: ChatState; trusted: boolean; trust: () => void; send: (prompt: string, autoEdit: boolean) => void; stop: () => void; retry: (autoEdit: boolean) => void };
 
 const fmtSecs = (ms?: number) => (ms === undefined ? "" : `${(ms / 1000).toFixed(1)}s`);
 
@@ -129,6 +129,17 @@ function Composer({ project, providers, agent, autoEdit, setAutoEdit }: { projec
 
   return (
     <section aria-label="Task composer" style={{ padding: "0 24px 24px", flexShrink: 0 }}>
+      {!agent.trusted && (
+        <div className="chat-col banner" role="status" style={{ marginBottom: 12 }}>
+          <div style={{ fontSize: 13 }}>
+            <div style={{ fontWeight: 500 }}>Project settings are ignored</div>
+            <div style={{ fontSize: 12, marginTop: 2, color: "var(--text-secondary)" }}>
+              Claude runs with your user settings only. A repo can ship hooks and permissions that run commands; trust this one to load them.
+            </div>
+          </div>
+          <button type="button" className="btn btn-secondary" style={{ height: 28, padding: "0 10px", flexShrink: 0 }} onClick={agent.trust}>Trust project</button>
+        </div>
+      )}
       <div className="chat-col composer">
         <div className="composer-env">
           <span>Workspace <span className="font-mono" style={{ color: "var(--text-primary)", marginLeft: 6 }}>{project.name}</span></span>
@@ -144,7 +155,7 @@ function Composer({ project, providers, agent, autoEdit, setAutoEdit }: { projec
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <button type="button" aria-label="Attach" className="btn btn-secondary btn-icon" disabled title="Attachments arrive in a later phase"><Icon name="plus" /></button>
             <button type="button" className="btn btn-secondary" aria-pressed={autoEdit} disabled={streaming}
-              title={autoEdit ? "Claude edits files without asking" : "Claude cannot edit files until you allow it"}
+              title={autoEdit ? "Claude edits files without asking" : "Claude asks before editing; in this mode it can only read until a prompt is supported"}
               onClick={() => setAutoEdit(!autoEdit)}>
               {autoEdit ? "Auto-edit" : "Ask for approval"}
             </button>

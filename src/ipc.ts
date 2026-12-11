@@ -17,6 +17,6 @@ export const localUser = () => invoke<string>("local_user");
 export const providerColor = (id: ProviderStatus["id"]) => `var(--provider-${id})`;
 export const isReady = (p: ProviderStatus) => !!p.binary && p.signed_in !== false;
 
-export const startTurn = (a: { turnId: string; projectPath: string; prompt: string; sessionId?: string; autoEdit: boolean }) =>
+export const startTurn = (a: { turnId: string; projectPath: string; prompt: string; sessionId?: string; autoEdit: boolean; trusted: boolean }) =>
   invoke<void>("start_turn", a);
 export const stopTurn = (turnId: string) => invoke<void>("stop_turn", { turnId });

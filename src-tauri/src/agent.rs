@@ -86,7 +86,7 @@ fn permission_mode(auto_edit: bool) -> &'static str {
     if auto_edit { "acceptEdits" } else { "default" }
 }
 
-fn build_command(bin: std::path::PathBuf, project_path: &str, prompt: &str, session_id: Option<&str>, auto_edit: bool) -> Command {
+fn build_command(bin: std::path::PathBuf, project_path: &str, prompt: &str, session_id: Option<&str>, auto_edit: bool, trusted: bool) -> Command {
     let mut cmd = Command::new(bin);
     cmd.args(["-p", prompt, "--output-format", "stream-json", "--include-partial-messages", "--verbose"])
         .args(["--permission-mode", permission_mode(auto_edit)])
@@ -94,6 +94,10 @@ fn build_command(bin: std::path::PathBuf, project_path: &str, prompt: &str, sess
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // Proyecto sin confiar: se ignoran sus settings.json (hooks, permisos y MCP los puede traer un repo ajeno).
+    if !trusted {
+        cmd.args(["--setting-sources", "user"]);
+    }
     if let Some(s) = session_id.filter(|s| !s.is_empty()) {
         cmd.args(["--resume", s]);
     }
@@ -109,9 +113,10 @@ pub fn start_turn(
     prompt: String,
     session_id: Option<String>,
     auto_edit: bool,
+    trusted: bool,
 ) -> Result<(), String> {
     let bin = crate::providers::find_in_path("claude").ok_or("Claude Code is not installed")?;
-    let mut cmd = build_command(bin, &project_path, &prompt, session_id.as_deref(), auto_edit);
+    let mut cmd = build_command(bin, &project_path, &prompt, session_id.as_deref(), auto_edit, trusted);
     let mut child = cmd.spawn().map_err(|e| format!("Could not start Claude Code: {e}"))?;
     let stdout = child.stdout.take().ok_or("no stdout")?;
     let mut stderr = child.stderr.take().ok_or("no stderr")?;
@@ -160,7 +165,7 @@ mod tests {
     #[ignore]
     fn real_claude_turn_streams_text_and_finishes() {
         let bin = crate::providers::find_in_path("claude").expect("claude");
-        let mut cmd = build_command(bin, ".", "Responde solo con la palabra: hola", None, false);
+        let mut cmd = build_command(bin, ".", "Responde solo con la palabra: hola", None, false, false);
         let out = cmd.args(["--model", "haiku"]).output().expect("spawn");
         let events: Vec<_> = String::from_utf8_lossy(&out.stdout).lines().flat_map(normalize).collect();
         assert!(events.iter().any(|e| matches!(e, AgentEvent::Session { .. })), "{events:?}");
@@ -169,9 +174,16 @@ mod tests {
         // reanudar con la sesión devuelta
         let sid = events.iter().find_map(|e| if let AgentEvent::Session { session_id } = e { Some(session_id.clone()) } else { None }).unwrap();
         let bin = crate::providers::find_in_path("claude").unwrap();
-        let out2 = build_command(bin, ".", "¿Qué palabra dijiste? Una sola palabra", Some(&sid), false).args(["--model", "haiku"]).output().unwrap();
+        let out2 = build_command(bin, ".", "¿Qué palabra dijiste? Una sola palabra", Some(&sid), false, false).args(["--model", "haiku"]).output().unwrap();
         let ev2: Vec<_> = String::from_utf8_lossy(&out2.stdout).lines().flat_map(normalize).collect();
         assert!(matches!(ev2.last(), Some(AgentEvent::Done { ok: true, .. })), "{ev2:?}");
+    }
+
+    #[test]
+    fn untrusted_project_loads_only_user_settings() {
+        let args = |t| build_command("claude".into(), ".", "x", None, false, t).get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        assert!(args(false).windows(2).any(|w| w == ["--setting-sources", "user"]));
+        assert!(!args(true).contains(&"--setting-sources".to_string()));
     }
 
     #[test]
