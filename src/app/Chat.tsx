@@ -39,7 +39,7 @@ function NoProject({ recent, user, open, openRecent }: { recent: Project[]; user
   );
 }
 
-type Agent = { chat: ChatState; trusted: boolean; trust: () => void; send: (prompt: string, autoEdit: boolean) => void; stop: () => void; retry: (autoEdit: boolean) => void };
+type Agent = { chat: ChatState; trust: "yes" | "no" | "changed"; onTrust: (fingerprint: string) => void; send: (prompt: string, autoEdit: boolean) => void; stop: () => void; retry: (autoEdit: boolean) => void };
 
 const fmtSecs = (ms?: number) => (ms === undefined ? "" : `${(ms / 1000).toFixed(1)}s`);
 
@@ -125,16 +125,16 @@ function Composer({ project, providers, agent, autoEdit, setAutoEdit }: { projec
 
   function submit() {
     if (!canSend) return;
-    agent.send(text.trim(), autoEdit && agent.trusted);
+    agent.send(text.trim(), autoEdit && agent.trust === "yes");
     setText("");
   }
 
   return (
     <section aria-label="Task composer" style={{ padding: "0 24px 24px", flexShrink: 0 }}>
-      {!agent.trusted && (
+      {agent.trust !== "yes" && (
         <div className="chat-col banner" role="status" style={{ marginBottom: 12 }}>
           <div style={{ fontSize: 13 }}>
-            <div style={{ fontWeight: 500 }}>Project settings are ignored</div>
+            <div style={{ fontWeight: 500 }}>{agent.trust === "changed" ? "Project settings changed since you trusted them" : "Project settings are ignored"}</div>
             <div style={{ fontSize: 12, marginTop: 2, color: "var(--text-secondary)" }}>
               Claude runs with your user settings only. A repo can ship hooks and permissions that run commands; trust this one to load them.
             </div>
@@ -142,7 +142,7 @@ function Composer({ project, providers, agent, autoEdit, setAutoEdit }: { projec
           <button type="button" className="btn btn-secondary" style={{ height: 28, padding: "0 10px", flexShrink: 0 }} onClick={() => setAskTrust(true)}>Trust project</button>
         </div>
       )}
-      {askTrust && <TrustDialog path={project.path} onTrust={agent.trust} onClose={() => setAskTrust(false)} />}
+      {askTrust && <TrustDialog path={project.path} onTrust={agent.onTrust} onClose={() => setAskTrust(false)} />}
       <div className="chat-col composer">
         <div className="composer-env">
           <span>Workspace <span className="font-mono" style={{ color: "var(--text-primary)", marginLeft: 6 }}>{project.name}</span></span>
@@ -157,10 +157,10 @@ function Composer({ project, providers, agent, autoEdit, setAutoEdit }: { projec
         <div className="composer-bar">
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <button type="button" aria-label="Attach" className="btn btn-secondary btn-icon" disabled title="Attachments arrive in a later phase"><Icon name="plus" /></button>
-            <button type="button" className="btn btn-secondary" aria-pressed={autoEdit && agent.trusted} disabled={streaming || !agent.trusted}
-              title={!agent.trusted ? "Trust the project to allow Auto-edit" : autoEdit ? "Claude edits files without asking" : "Claude asks before editing; in this mode it can only read until a prompt is supported"}
+            <button type="button" className="btn btn-secondary" aria-pressed={autoEdit && agent.trust === "yes"} disabled={streaming || agent.trust !== "yes"}
+              title={agent.trust !== "yes" ? "Trust the project to allow Auto-edit" : autoEdit ? "Claude edits files without asking" : "Claude asks before editing; in this mode it can only read until a prompt is supported"}
               onClick={() => setAutoEdit(!autoEdit)}>
-              {autoEdit && agent.trusted ? "Auto-edit" : "Ask for approval"}
+              {autoEdit && agent.trust === "yes" ? "Auto-edit" : "Ask for approval"}
             </button>
             <button type="button" className="btn btn-secondary" disabled title="More providers arrive in phase 4">
               <span className="dot-6" style={{ background: claude && ready ? providerColor("claude") : "var(--text-muted)" }} />

@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../ui/Icon";
-import { projectConfig, type ConfigFile } from "../ipc";
+import { projectConfig, type ProjectConfig } from "../ipc";
 
 // Confiar carga hooks, permisos y servidores MCP del repo: se muestran antes de aceptar.
-export function TrustDialog({ path, onTrust, onClose }: { path: string; onTrust: () => void; onClose: () => void }) {
+export function TrustDialog({ path, onTrust, onClose }: { path: string; onTrust: (fingerprint: string) => void; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const [files, setFiles] = useState<ConfigFile[] | null>(null);
+  const [config, setConfig] = useState<ProjectConfig | null>(null);
+  const files = config?.files ?? null;
 
   useEffect(() => {
     ref.current?.showModal();
-    projectConfig(path).then(setFiles, () => setFiles([]));
+    projectConfig(path).then(setConfig, () => setConfig({ files: [], fingerprint: "" }));
   }, [path]);
 
   return (
@@ -37,7 +38,7 @@ export function TrustDialog({ path, onTrust, onClose }: { path: string; onTrust:
       </div>
       <div className="dialog-foot">
         <button type="button" className="btn btn-secondary" onClick={() => ref.current?.close()}>Cancel</button>
-        <button type="button" className="btn btn-primary" disabled={files === null} onClick={() => { onTrust(); ref.current?.close(); }}>Trust project</button>
+        <button type="button" className="btn btn-primary" disabled={!config?.fingerprint} onClick={() => { onTrust(config!.fingerprint); ref.current?.close(); }}>Trust project</button>
       </div>
     </dialog>
   );

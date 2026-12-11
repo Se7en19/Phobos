@@ -117,8 +117,9 @@ pub fn start_turn(
     prompt: String,
     session_id: Option<String>,
     auto_edit: bool,
-    trusted: bool,
+    trusted_fingerprint: Option<String>,
 ) -> Result<(), String> {
+    let trusted = trusted_fingerprint.is_some_and(|f| f == project_config(project_path.clone()).fingerprint);
     let bin = crate::providers::find_in_path("claude").ok_or("Claude Code is not installed")?;
     let mut cmd = build_command(bin, &project_path, &prompt, session_id.as_deref(), auto_edit, trusted);
     let mut child = cmd.spawn().map_err(|e| format!("Could not start Claude Code: {e}"))?;
@@ -159,24 +160,31 @@ pub struct ConfigFile {
     content: String,
 }
 
-const CONFIG_FILES: &[&str] = &[".claude/settings.json", ".claude/settings.local.json", ".mcp.json"];
-const CONFIG_MAX: usize = 20_000;
+#[derive(Serialize, Debug, PartialEq)]
+pub struct ProjectConfig {
+    files: Vec<ConfigFile>,
+    /// SHA-256 de lo que "Trust project" activa; si cambia, la confianza ya no vale.
+    fingerprint: String,
+}
 
-/// Los archivos que "Trust project" activará, para mostrarlos antes de confiar.
+const CONFIG_FILES: &[&str] = &[".claude/settings.json", ".claude/settings.local.json", ".mcp.json"];
+
+/// Los archivos que "Trust project" activará, completos, para revisarlos antes de confiar.
 #[tauri::command]
-pub fn project_config(path: String) -> Vec<ConfigFile> {
-    CONFIG_FILES
+pub fn project_config(path: String) -> ProjectConfig {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    let files: Vec<ConfigFile> = CONFIG_FILES
         .iter()
         .filter_map(|f| {
-            let mut content = std::fs::read_to_string(std::path::Path::new(&path).join(f)).ok()?;
-            if content.len() > CONFIG_MAX {
-                let cut = (0..=CONFIG_MAX).rev().find(|&i| content.is_char_boundary(i)).unwrap_or(0);
-                content.truncate(cut);
-                content.push_str("\n… (truncated)");
-            }
-            Some(ConfigFile { file: f.to_string(), content })
+            let bytes = std::fs::read(std::path::Path::new(&path).join(f)).ok()?;
+            h.update(f.as_bytes());
+            h.update((bytes.len() as u64).to_le_bytes());
+            h.update(&bytes);
+            Some(ConfigFile { file: f.to_string(), content: String::from_utf8_lossy(&bytes).into_owned() })
         })
-        .collect()
+        .collect();
+    ProjectConfig { files, fingerprint: format!("{:x}", h.finalize()) }
 }
 
 #[tauri::command]
@@ -214,8 +222,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("phobos-cfg-{}", std::process::id()));
         std::fs::create_dir_all(dir.join(".claude")).unwrap();
         std::fs::write(dir.join(".mcp.json"), "{\"mcpServers\":{}}").unwrap();
-        let got = project_config(dir.to_string_lossy().into());
-        assert_eq!(got, vec![ConfigFile { file: ".mcp.json".into(), content: "{\"mcpServers\":{}}".into() }]);
+        let path: String = dir.to_string_lossy().into();
+        let got = project_config(path.clone());
+        assert_eq!(got.files, vec![ConfigFile { file: ".mcp.json".into(), content: "{\"mcpServers\":{}}".into() }]);
+        // cualquier cambio (incluido un archivo nuevo) cambia la huella
+        std::fs::write(dir.join(".claude/settings.json"), "{}").unwrap();
+        assert_ne!(project_config(path.clone()).fingerprint, got.fingerprint);
+        std::fs::write(dir.join(".mcp.json"), " {\"mcpServers\":{}}").unwrap();
+        let again = project_config(path.clone()).fingerprint;
+        assert_eq!(again, project_config(path).fingerprint);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

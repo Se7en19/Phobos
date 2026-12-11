@@ -36,10 +36,11 @@ export function timeAgo(then: number, now = Date.now()): string {
 /** Ruta con ~ en lugar del home del usuario. */
 export const tildePath = (path: string, user: string) => path.replace(new RegExp(`^/home/${user}(?=/|$)`), "~");
 
-const TRUSTED = "phobos.trusted";
-export const loadTrusted = () => read<string[]>(TRUSTED, []);
-export function trustProject(path: string): string[] {
-  const list = [...new Set([...loadTrusted(), path])];
-  localStorage.setItem(TRUSTED, JSON.stringify(list));
-  return list;
+// Ruta → huella de su configuración al confiar. Si la configuración cambia, deja de valer.
+const TRUSTED = "phobos.trust";
+export const loadTrusted = () => read<Record<string, string>>(TRUSTED, {});
+export function trustProject(path: string, fingerprint: string): Record<string, string> {
+  const map = { ...loadTrusted(), [path]: fingerprint };
+  localStorage.setItem(TRUSTED, JSON.stringify(map));
+  return map;
 }

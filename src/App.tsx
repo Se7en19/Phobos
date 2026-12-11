@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { detectProviders, gitBranch, localUser, type ProviderStatus } from "./ipc";
+import { detectProviders, gitBranch, localUser, projectConfig, type ProviderStatus } from "./ipc";
 import { loadPrefs } from "./state/prefs";
 import { loadCurrent, loadTrusted, trustProject, loadRecent, openProject, tildePath, type Project } from "./state/projects";
 import { useAgent } from "./state/useAgent";
@@ -32,8 +32,10 @@ export default function App() {
   const [user, setUser] = useState("you");
   const [collapsed, setCollapsed] = useState(false);
   const [overlay, setOverlay] = useState(false);
-  const [trusted, setTrusted] = useState<string[]>(loadTrusted);
-  const isTrusted = !!project && trusted.includes(project.path);
+  const [trusted, setTrusted] = useState<Record<string, string>>(loadTrusted);
+  const [configFp, setConfigFp] = useState<string | null>(null);
+  const storedFp = project ? trusted[project.path] : undefined;
+  const trust: "yes" | "no" | "changed" = !storedFp ? "no" : storedFp === configFp ? "yes" : configFp === null ? "no" : "changed";
   const agents = useAgent();
   const chat = (project && agents.chats[project.path]) || emptyChat;
 
@@ -46,6 +48,12 @@ export default function App() {
 
   useEffect(() => { localUser().then(setUser); rescan(); }, [rescan]);
   useEffect(() => { setBranch(null); if (project) gitBranch(project.path).then(setBranch); }, [project]);
+  // La huella se relee al abrir el proyecto y al terminar cada turno (el agente pudo tocar la configuración).
+  const turnRunning = !!chat.turnId;
+  useEffect(() => {
+    setConfigFp(null);
+    if (project && !turnRunning) projectConfig(project.path).then((c) => setConfigFp(c.fingerprint), () => {});
+  }, [project, turnRunning]);
 
   const use = (path: string) => { const r = openProject(path); setProject(r.current); setRecent(r.recent); setNav("chat"); setTaskBoard(false); };
   const pickFolder = async () => { const dir = await openDialog({ directory: true, title: "Open a project" }); if (typeof dir === "string") use(dir); };
@@ -101,10 +109,10 @@ export default function App() {
           : taskBoard ? <Placeholder title="Task board" phase="phase 7" />
           : mode === "editor" ? <Placeholder title="Editor mode" phase="phase 5" />
           : <Chat project={project} recent={recent} user={user} providers={providers} open={pickFolder}
-            agent={{ chat, trusted: isTrusted, trust: () => project && setTrusted(trustProject(project.path)),
-              send: (prompt, autoEdit) => project && agents.send(project.path, prompt, autoEdit, isTrusted, chat.sessionId),
+            agent={{ chat, trust, onTrust: (fp) => { if (project) { setTrusted(trustProject(project.path, fp)); setConfigFp(fp); } },
+              send: (prompt, autoEdit) => project && agents.send(project.path, prompt, autoEdit, storedFp, chat.sessionId),
               stop: () => project && agents.stop(project.path),
-              retry: (autoEdit) => project && agents.retry(project.path, autoEdit, isTrusted) }} openRecent={(p) => use(p.path)} />}
+              retry: (autoEdit) => project && agents.retry(project.path, autoEdit, storedFp) }} openRecent={(p) => use(p.path)} />}
       </div>
     </div>
   );
