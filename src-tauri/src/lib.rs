@@ -4,6 +4,7 @@ mod editor;
 mod graph;
 mod hooks;
 mod mcp;
+mod plugins;
 mod providers;
 mod terminal;
 
@@ -33,6 +34,8 @@ pub fn run() {
             editor::editor_read_claude_mcp,
             editor::editor_open_hooks,
             editor::editor_claude_hooks,
+            editor::editor_open_plugins,
+            editor::editor_claude_plugins,
             graph::graph_status,
             graph::graph_refresh,
             terminal::terminal_start,

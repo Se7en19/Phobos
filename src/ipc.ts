@@ -45,6 +45,9 @@ export const readClaudeMcp = (project: string, file: string) => invoke<string>("
 export const sharedHooksPath = ".phobos/hooks.json";
 export const openHooks = (project: string) => invoke<DiskDocument>("editor_open_hooks", { project });
 export const readClaudeHooks = () => invoke<string>("editor_claude_hooks");
+export const sharedPluginsPath = ".phobos/plugins.json";
+export const openPlugins = (project: string) => invoke<DiskDocument>("editor_open_plugins", { project });
+export const readClaudePlugins = () => invoke<string>("editor_claude_plugins");
 export const exportRules = (project: string, filename: "AGENTS.md" | "CLAUDE.md", revision: string) =>
   invoke<void>("editor_export_rules", { project, filename, revision });
 export const saveDocument = (project: string, path: string, body: DiskDocument) => invoke<string>("editor_save", { project, path, ...body });

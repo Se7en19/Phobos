@@ -274,6 +274,7 @@ fn save(project: &str, path: &Path, text: &str, expected: &str) -> Result<String
     let rules = path == Path::new(RULES_PATH);
     let mcp = path == Path::new(crate::mcp::PATH);
     let hooks = path == Path::new(crate::hooks::PATH);
+    let plugins = path == Path::new(crate::plugins::PATH);
     let skill = skill_name(path);
     if rules && text.len() > RULES_LIMIT {
         return Err("Shared rules are limited to 32 KiB".into());
@@ -293,12 +294,18 @@ fn save(project: &str, path: &Path, text: &str, expected: &str) -> Result<String
         }
         crate::hooks::parse(text)?;
     }
+    if plugins {
+        if text.len() > crate::plugins::LIMIT {
+            return Err("Shared plugin settings are limited to 8 KiB".into());
+        }
+        crate::plugins::parse(text)?;
+    }
     if text.len() > TEXT_LIMIT || text.contains('\0') {
         return Err("Save requires UTF-8 text up to 2 MiB".into());
     }
     let root = project_root(project)?;
     let _save = SAVES.lock().unwrap();
-    let shared_draft = expected.is_empty() && (rules || mcp || hooks || skill.is_some());
+    let shared_draft = expected.is_empty() && (rules || mcp || hooks || plugins || skill.is_some());
     let parent = if shared_draft {
         let parent = create_dir(&root, ".phobos")?;
         match skill {
@@ -442,6 +449,43 @@ pub async fn editor_claude_hooks() -> Result<String, String> {
         let (doc, _) = read(&root, &path, TEXT_LIMIT)
             .map_err(|e| format!("Could not read personal Claude settings: {e}"))?;
         crate::hooks::from_claude(&doc.text)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+pub fn claude_plugin_ids() -> Result<std::collections::BTreeSet<String>, String> {
+    let (root, path) = personal_claude_path("plugins/installed_plugins.json")?;
+    let registry = match read(&root, &path, TEXT_LIMIT) {
+        Ok((doc, _)) => doc.text,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Default::default()),
+        Err(error) => return Err(format!("Could not read Claude's plugin registry: {error}")),
+    };
+    let relative = path.parent().and_then(Path::parent).ok_or("Invalid Claude registry path")?;
+    let base = std::fs::read_link(format!("/proc/self/fd/{}", root.as_raw_fd()))
+        .map_err(|error| format!("Could not locate Claude's plugin cache: {error}"))?;
+    crate::plugins::installed_ids(&registry, &base.join(relative), |manifest| {
+        open_regular(&root, &relative.join(manifest)).is_ok()
+    })
+}
+
+#[tauri::command]
+pub async fn editor_open_plugins(project: String) -> Result<Document, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        shared_draft(&project, Path::new(crate::plugins::PATH), crate::plugins::LIMIT)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn editor_claude_plugins() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let installed = claude_plugin_ids()?;
+        let (root, path) = personal_claude_path("settings.json")?;
+        let (doc, _) = read(&root, &path, TEXT_LIMIT)
+            .map_err(|error| format!("Could not read personal Claude settings: {error}"))?;
+        crate::plugins::from_claude(&doc.text, &installed)
     })
     .await
     .map_err(|e| e.to_string())?

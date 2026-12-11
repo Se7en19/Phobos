@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
-import { exportRules, graphStatus, openRules, providerColor, providerNames, readClaudeHooks, readClaudeMcp, readClaudeRules, readSkill, refreshGraph, sharedHooksPath, sharedMcpPath, sharedRulesPath, sharedSkillsPath, type DiskDocument, type GraphStatus, type ProviderId } from "../ipc";
+import { exportRules, graphStatus, openRules, providerColor, providerNames, readClaudeHooks, readClaudeMcp, readClaudePlugins, readClaudeRules, readSkill, refreshGraph, sharedHooksPath, sharedMcpPath, sharedPluginsPath, sharedRulesPath, sharedSkillsPath, type DiskDocument, type GraphStatus, type ProviderId } from "../ipc";
 import { graphAfterTurn, setGraphAfterTurn } from "../state/projects";
 
 function Section({ title, description, children }: { title: string; description: string; children: ReactNode }) {
@@ -142,10 +142,43 @@ export function SharedSkills({ project, skills, edit }: { project: string | unde
   );
 }
 
-export function SharedJsonSettings({ kind, project, exists, edit }: { kind: "mcp" | "hooks"; project: string | undefined; exists: boolean; edit: (imported?: string) => Promise<void> }) {
+const sharedJson = {
+  mcp: {
+    title: "MCP servers",
+    path: sharedMcpPath,
+    description: "Share Streamable HTTP servers with Claude Code and Codex. Shared MCP is unavailable in OpenCode and Command Code.",
+    instructions: "Save a JSON array of server names and HTTPS endpoints, then review it in Chat. Shared MCP accepts URLs without credentials, headers or query strings.",
+    example: '[\n  { "name": "docs", "url": "https://docs.example.com/mcp" }\n]',
+    importHelp: "Import opens compatible endpoints from a Claude JSON file as an unsaved draft. Review the list before saving.",
+    importLabel: "Import Claude MCP",
+    editLabel: "Edit servers",
+  },
+  hooks: {
+    title: "Hooks",
+    path: sharedHooksPath,
+    description: "Shared command hooks run in Claude Code after project review. Phobos marks them unavailable for Codex, OpenCode and Command Code.",
+    instructions: "Save command hooks in Claude’s settings format, then review the file in Chat. Hooks can run local commands. Review any scripts they invoke separately.",
+    example: '{\n  "hooks": {\n    "SessionStart": [\n      { "hooks": [{ "type": "command", "command": "git status --short" }] }\n    ]\n  }\n}',
+    importHelp: "Import opens command hooks from your personal Claude settings as an unsaved draft.",
+    importLabel: "Import Claude hooks",
+    editLabel: "Edit hooks",
+  },
+  plugins: {
+    title: "Plugins",
+    path: sharedPluginsPath,
+    description: "Enable locally cached Claude Code plugins for a reviewed project. Shared plugins are unavailable in Codex, OpenCode and Command Code.",
+    instructions: "List plugin IDs in name@marketplace format, then review the file in Chat. Install plugins in Claude Code’s user scope before adding them here.",
+    example: '{\n  "claude": ["docs@team"]\n}',
+    importHelp: "Import copies enabled Claude plugin IDs with a local cached installation into an unsaved draft.",
+    importLabel: "Import Claude plugins",
+    editLabel: "Edit plugins",
+  },
+} as const;
+
+export function SharedJsonSettings({ kind, project, exists, edit }: { kind: keyof typeof sharedJson; project: string | undefined; exists: boolean; edit: (imported?: string) => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const hooks = kind === "hooks";
+  const content = sharedJson[kind];
 
   async function openDraft(importClaude: boolean) {
     setBusy(true);
@@ -153,8 +186,10 @@ export function SharedJsonSettings({ kind, project, exists, edit }: { kind: "mcp
     try {
       if (!importClaude) {
         await edit();
-      } else if (hooks) {
+      } else if (kind === "hooks") {
         await edit(await readClaudeHooks());
+      } else if (kind === "plugins") {
+        await edit(await readClaudePlugins());
       } else if (project) {
         const file = await pickFile({ title: "Choose .claude.json or .mcp.json", filters: [{ name: "JSON", extensions: ["json"] }] });
         if (typeof file === "string") await edit(await readClaudeMcp(project, file));
@@ -167,28 +202,20 @@ export function SharedJsonSettings({ kind, project, exists, edit }: { kind: "mcp
   }
 
   return (
-    <Section title={hooks ? "Hooks" : "MCP servers"} description={hooks
-      ? "Shared command hooks run in Claude Code after project review. Phobos marks them unavailable for Codex, OpenCode and Command Code."
-      : "Share Streamable HTTP servers with Claude Code and Codex. Shared MCP is unavailable in OpenCode and Command Code."}>
+    <Section title={content.title} description={content.description}>
       {project ? (
         <div className="conn-card" style={{ display: "grid", gap: 12 }}>
-          <span className="font-mono" style={{ fontSize: 13 }}>{hooks ? sharedHooksPath : sharedMcpPath}</span>
-          <p style={{ margin: 0, fontSize: 13 }}>{hooks
-            ? "Save command hooks in Claude’s settings format, then review the file in Chat. Hooks can run local commands. Review any scripts they invoke separately."
-            : "Save a JSON array of server names and HTTPS endpoints, then review it in Chat. Shared MCP accepts URLs without credentials, headers or query strings."}</p>
-          <pre className="font-mono trust-code" aria-label={hooks ? "Hooks file format" : "MCP file format"}>{hooks
-            ? '{\n  "hooks": {\n    "SessionStart": [\n      { "hooks": [{ "type": "command", "command": "git status --short" }] }\n    ]\n  }\n}'
-            : '[\n  { "name": "docs", "url": "https://docs.example.com/mcp" }\n]'}</pre>
-          {!exists && <p style={{ margin: 0, fontSize: 13 }}>{hooks
-            ? "Import opens command hooks from your personal Claude settings as an unsaved draft."
-            : "Import opens compatible endpoints from a Claude JSON file as an unsaved draft. Review the list before saving."}</p>}
+          <span className="font-mono" style={{ fontSize: 13 }}>{content.path}</span>
+          <p style={{ margin: 0, fontSize: 13 }}>{content.instructions}</p>
+          <pre className="font-mono trust-code" aria-label="File format">{content.example}</pre>
+          {!exists && <p style={{ margin: 0, fontSize: 13 }}>{content.importHelp}</p>}
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-            <button type="button" className="btn btn-primary" disabled={busy} onClick={() => openDraft(false)}>{exists ? (hooks ? "Edit hooks" : "Edit servers") : "Open draft"}</button>
-            {!exists && <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => openDraft(true)}>{hooks ? "Import Claude hooks" : "Import Claude MCP"}</button>}
+            <button type="button" className="btn btn-primary" disabled={busy} onClick={() => openDraft(false)}>{exists ? content.editLabel : "Open draft"}</button>
+            {!exists && <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => openDraft(true)}>{content.importLabel}</button>}
           </div>
           {error && <p className="banner banner-error" role="alert">{error}</p>}
         </div>
-      ) : <p>{hooks ? "Open a project to manage its hooks." : "Open a project to manage its MCP servers."}</p>}
+      ) : <p>Open a project to manage its {content.title.toLowerCase()}.</p>}
     </Section>
   );
 }

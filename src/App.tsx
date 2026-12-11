@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { detectProviders, gitBranch, localUser, openHooks, openMcp, openRules, openSkill, projectConfig, sharedHooksPath, sharedMcpPath, sharedRulesPath, sharedSkillsPath, type DiskDocument, type ProjectConfig, type ProviderStatus } from "./ipc";
+import { detectProviders, gitBranch, localUser, openHooks, openMcp, openPlugins, openRules, openSkill, projectConfig, sharedHooksPath, sharedMcpPath, sharedPluginsPath, sharedRulesPath, sharedSkillsPath, type DiskDocument, type ProjectConfig, type ProviderStatus } from "./ipc";
 import { loadPrefs } from "./state/prefs";
 import { loadCurrent, loadTrusted, trustProject, loadRecent, openProject, tildePath, type Project } from "./state/projects";
 import { useAgent } from "./state/useAgent";
@@ -44,11 +44,12 @@ export default function App() {
   const hasRules = config?.files.some((file) => file.file === sharedRulesPath) === true;
   const hasMcp = config?.files.some((file) => file.file === sharedMcpPath) === true;
   const hasHooks = config?.files.some((file) => file.file === sharedHooksPath) === true;
+  const hasPlugins = config?.files.some((file) => file.file === sharedPluginsPath) === true;
   const skills = (config?.files ?? []).filter((file) => file.file.startsWith(`${sharedSkillsPath}/`)).map(({ file, content }) => ({
     name: file.slice(sharedSkillsPath.length + 1, -"/SKILL.md".length),
     ready: !!content.trim(),
   }));
-  const hasSharedConfig = hasRules || hasMcp || hasHooks || skills.length > 0 || config?.problem?.startsWith(".phobos/") === true;
+  const hasSharedConfig = hasRules || hasMcp || hasHooks || hasPlugins || skills.length > 0 || config?.problem?.startsWith(".phobos/") === true;
   const storedFp = project ? trusted[project.path] : undefined;
   const trust: "yes" | "no" | "changed" = !storedFp ? "no" : storedFp === configFp ? "yes" : configFp === null ? "no" : "changed";
   const agents = useAgent();
@@ -136,6 +137,7 @@ export default function App() {
               edit={(name, imported) => editShared(`${sharedSkillsPath}/${name}/SKILL.md`, (project) => openSkill(project, name), imported)} />
           : settingsPage === "MCP servers" ? <SharedJsonSettings key={`mcp:${projectPath}`} kind="mcp" project={projectPath} exists={hasMcp} edit={(imported) => editShared(sharedMcpPath, openMcp, imported)} />
           : settingsPage === "Hooks" ? <SharedJsonSettings key={`hooks:${projectPath}`} kind="hooks" project={projectPath} exists={hasHooks} edit={(imported) => editShared(sharedHooksPath, openHooks, imported)} />
+          : settingsPage === "Plugins" ? <SharedJsonSettings key={`plugins:${projectPath}`} kind="plugins" project={projectPath} exists={hasPlugins} edit={(imported) => editShared(sharedPluginsPath, openPlugins, imported)} />
           : settingsPage === "Graph" ? <ProjectGraph key={projectPath} project={projectPath} />
           : <NotBuilt title={settingsPage} />}
       </Settings>

@@ -1,5 +1,5 @@
 //! Ejecuta los CLIs sin interfaz y normaliza su salida a eventos de Phobos.
-use crate::{hooks, mcp, providers::ProviderId};
+use crate::{hooks, mcp, plugins, providers::ProviderId};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -215,8 +215,9 @@ fn build_provider_command(
             cmd = build_command(bin, project_path, prompt, session_id, auto_edit, approved.is_some());
             if let Some(config) = approved {
                 mcp::configure(&mut cmd, provider, project_path, &config.mcp_servers()?);
-                if let Some(text) = config.content(hooks::PATH) {
-                    cmd.arg(format!("--settings={}", hooks::parse(text)?));
+                let settings = config.claude_settings()?;
+                if settings != serde_json::json!({}) {
+                    cmd.arg(format!("--settings={settings}"));
                 }
             }
             if let Some(model) = model { cmd.arg(format!("--model={model}")); }
@@ -294,11 +295,12 @@ pub async fn start_turn(
         }
     }
     let path = project_path.clone();
-    let config = tauri::async_runtime::spawn_blocking(move || read_config(&path))
-        .await.unwrap_or_else(|_| blocked(vec![], "Could not read the project configuration".into()));
-    let trusted = config.is_trusted(trusted_fingerprint.as_deref());
-    let prompt = apply_shared_rules(apply_skill(prompt, &config, trusted, skill.as_deref())?, &config, trusted);
-    let mut cmd = build_provider_command(provider, bin, &project_path, &prompt, session_id.as_deref(), model.as_deref(), auto_edit, trusted.then_some(&config))?;
+    let mut cmd = tauri::async_runtime::spawn_blocking(move || {
+        let config = read_config(&path);
+        let trusted = config.is_trusted(trusted_fingerprint.as_deref());
+        let prompt = apply_shared_rules(apply_skill(prompt, &config, trusted, skill.as_deref())?, &config, trusted);
+        build_provider_command(provider, bin, &path, &prompt, session_id.as_deref(), model.as_deref(), auto_edit, trusted.then_some(&config))
+    }).await.map_err(|e| format!("Could not prepare the agent turn: {e}"))??;
     let (child, stdout, mut stderr) = {
         let mut active = turns.active.lock().unwrap();
         let Some(slot @ ActiveTurn::Starting) = active.get_mut(&turn_id) else { return Err("Turn stopped".into()); };
@@ -386,9 +388,20 @@ impl ProjectConfig {
     fn mcp_servers(&self) -> Result<Vec<mcp::Server>, String> {
         self.content(mcp::PATH).map_or_else(|| Ok(vec![]), mcp::parse)
     }
+
+    fn claude_settings(&self) -> Result<Value, String> {
+        let mut settings = self.content(hooks::PATH).map_or_else(|| Ok(serde_json::json!({})), hooks::parse)?;
+        if let Some(text) = self.content(plugins::PATH) {
+            let ids = plugins::parse(text)?;
+            if !ids.is_empty() {
+                settings["enabledPlugins"] = plugins::enabled_settings(ids, &crate::editor::claude_plugin_ids()?)?;
+            }
+        }
+        Ok(settings)
+    }
 }
 
-const CONFIG_FILES: &[&str] = &[".claude/settings.json", ".claude/settings.local.json", ".mcp.json", crate::editor::RULES_PATH, mcp::PATH, hooks::PATH];
+const CONFIG_FILES: &[&str] = &[".claude/settings.json", ".claude/settings.local.json", ".mcp.json", crate::editor::RULES_PATH, mcp::PATH, hooks::PATH, plugins::PATH];
 const CONFIG_MAX: usize = 256 * 1024;
 
 fn apply_shared_rules(prompt: String, config: &ProjectConfig, trusted: bool) -> String {
@@ -432,6 +445,7 @@ fn read_config(path: &str) -> ProjectConfig {
         let limit = if f == crate::editor::RULES_PATH { crate::editor::RULES_LIMIT }
             else if f == mcp::PATH { mcp::LIMIT }
             else if f == hooks::PATH { hooks::LIMIT }
+            else if f == plugins::PATH { plugins::LIMIT }
             else if f.starts_with(crate::editor::SKILLS_DIR) { crate::editor::SKILL_LIMIT }
             else { CONFIG_MAX };
         let mut bytes = vec![];
@@ -454,6 +468,7 @@ fn read_config(path: &str) -> ProjectConfig {
         let problem = match f {
             mcp::PATH => mcp::parse(&content).err(),
             hooks::PATH => hooks::parse(&content).err(),
+            plugins::PATH => plugins::parse(&content).err(),
             _ => None,
         };
         files.push(ConfigFile { file: f.to_string(), content });

@@ -21,7 +21,7 @@ export function TrustDialog({ path, onTrust, onClose }: { path: string; onTrust:
       </div>
       <div className="dialog-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <p style={{ margin: 0 }}>
-          Phobos sends shared rules and the selected skill to the active provider. Claude Code and Codex can contact the shared MCP endpoints below. Claude Code can run commands from shared hooks, its native settings and local MCP servers. Review any scripts those commands reference.
+          Phobos sends shared rules and the selected skill to the active provider. Claude Code and Codex can contact the shared MCP endpoints below. Claude Code can run commands from hooks, native settings, local MCP servers and installed plugins. Review the scripts and plugins separately from these settings.
         </p>
         {config?.problem && <div className="banner banner-error" role="alert" style={{ fontSize: 12 }}>{config.problem}. This project cannot be trusted until that is fixed.</div>}
         {files === null ? (
