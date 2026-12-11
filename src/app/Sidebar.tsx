@@ -4,7 +4,7 @@ import type { IconName } from "../ui/icons";
 import { Mark } from "../ui/Mark";
 import type { Project } from "../state/projects";
 
-export type NavTarget = "chat" | "agents" | "workspaces" | "integrations" | "more" | "settings";
+export type NavTarget = "chat" | "agents" | "workspaces" | "integrations" | "board" | "settings";
 
 type Props = {
   active: NavTarget;
@@ -24,7 +24,7 @@ const NAV: [NavTarget, string, IconName][] = [
   ["agents", "Agents", "bot"],
   ["workspaces", "Workspaces", "folder"],
   ["integrations", "Integrations", "link"],
-  ["more", "More", "more-horizontal"],
+  ["board", "Task board", "kanban"],
 ];
 
 const ellipsis = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as const;

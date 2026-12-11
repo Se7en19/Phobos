@@ -9,6 +9,7 @@ import { emptyChat } from "./state/chat";
 import { emptyWorkspace, type Workspace } from "./state/editor";
 import { loadTasks, saveTasks, settleTasks, taskChatKey } from "./state/tasks";
 import { Splash } from "./app/Splash";
+import { Icon } from "./ui/Icon";
 import { Sidebar, type NavTarget } from "./app/Sidebar";
 import { Chat, NoProject } from "./app/Chat";
 import { TaskBoard } from "./app/TaskBoard";
@@ -27,6 +28,7 @@ export default function App() {
   const [editorOpened, setEditorOpened] = useState(false);
   const [workspaces, setWorkspaces] = useState<Record<string, Workspace>>({});
   const [taskBoard, setTaskBoard] = useState(false);
+  const [composing, setComposing] = useState(false);
   const [tasks, setTasks] = useState(loadTasks);
   const lastSavedTasks = useRef(tasks);
   const [taskStorageError, setTaskStorageError] = useState(false);
@@ -106,8 +108,7 @@ export default function App() {
   const go = (t: NavTarget) => {
     setTaskBoard(false);
     if (t === "agents" || t === "integrations") { setSettingsPage(t === "agents" ? "Connections" : "Graph"); setNav("settings"); return; }
-    // ponytail: More abre Settings donde lo dejaste; Stitch no trae pantalla propia para More
-    if (t === "more") { setNav("settings"); return; }
+    if (t === "board") { setNav("chat"); setTaskBoard(true); return; }
     if (t === "chat") setMode("chat");
     setNav(t);
   };
@@ -163,11 +164,17 @@ export default function App() {
       </Settings>
       )}
     <div className="app-shell" style={nav === "settings" ? { display: "none" } : undefined}>
-      <Sidebar active={nav} go={go} user={user} project={project} recent={recent} openRecent={(p) => use(p.path)}
+      <Sidebar active={taskBoard ? "board" : nav} go={go} user={user} project={project} recent={recent} openRecent={(p) => use(p.path)}
         collapsed={collapsed} setCollapsed={setCollapsed} overlay={overlay} setOverlay={setOverlay} />
       <div className="main-col">
         <header className="topbar">
-          {project ? (
+          {taskBoard && project ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+              <span style={{ fontSize: 14, fontWeight: 500, color: "var(--text-primary)" }}>Task board</span>
+              <span className="tabular-nums" style={{ fontSize: 12, color: "var(--text-muted)" }}>{projectTasks.filter((t) => t.status !== "done").length} active</span>
+              <span className="font-mono" style={{ fontSize: 12, color: "var(--text-muted)" }}>{project.name}</span>
+            </div>
+          ) : project ? (
             <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
               <span className="font-mono" style={{ fontSize: 12, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{tildePath(project.path, user)}</span>
               {branch && <span className="font-mono" style={{ fontSize: 12, color: "var(--text-secondary)" }}>{branch}</span>}
@@ -184,14 +191,14 @@ export default function App() {
             ))}
           </div>
           <div style={{ display: "flex", justifyContent: "flex-end" }}>
-            {project && (
-              <button type="button" className="btn btn-secondary" aria-pressed={taskBoard} onClick={() => setTaskBoard(!taskBoard)}>Task board</button>
+            {taskBoard && project && (
+              <button type="button" className="btn btn-primary" onClick={() => setComposing(true)}><Icon name="plus" /><span>New task</span></button>
             )}
           </div>
         </header>
         {placeholder ? <NoProject title="Workspaces" recent={recent} user={user} open={pickFolder} openRecent={(p) => use(p.path)} />
           : taskBoard && project ? <TaskBoard key={project.path} project={project.path} tasks={projectTasks} chats={agents.chats} providers={providers}
-            storageError={taskStorageError} reviewRequired={hasSharedConfig && trust !== "yes"} onTrust={onTrust}
+            storageError={taskStorageError} composing={composing} setComposing={setComposing} reviewRequired={hasSharedConfig && trust !== "yes"} onTrust={onTrust}
             add={(prompt, provider) => {
               const task = { id: crypto.randomUUID(), project: project.path, prompt, provider, status: "queued" } as const;
               setTasks((current) => [...current, task]);
