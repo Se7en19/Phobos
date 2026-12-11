@@ -46,8 +46,11 @@
   background: var(--surface);
 }
 
-.task-form .btn {
-  justify-self: start;
+.task-form-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .task-lanes {
@@ -86,6 +89,10 @@
   margin: 0 0 8px;
   font-size: 14px;
   font-weight: 600;
+}
+
+.task-provider {
+  margin-bottom: 8px;
 }
 
 .task-card details, .task-error {

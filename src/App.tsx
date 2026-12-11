@@ -196,13 +196,13 @@ export default function App() {
         {placeholder ? <Placeholder title={placeholder[0]} phase={placeholder[1]} />
           : taskBoard && project ? <TaskBoard key={project.path} project={project.path} tasks={projectTasks} chats={agents.chats} providers={providers}
             storageError={taskStorageError} reviewRequired={hasSharedConfig && trust !== "yes"} onTrust={onTrust}
-            add={(prompt) => {
-              const task = { id: crypto.randomUUID(), project: project.path, prompt, status: "queued" } as const;
+            add={(prompt, provider) => {
+              const task = { id: crypto.randomUUID(), project: project.path, prompt, provider, status: "queued" } as const;
               setTasks((current) => [...current, task]);
             }}
             run={(task) => {
               setTasks((current) => current.map((item) => item.id === task.id ? { ...item, status: "running", output: undefined, error: undefined } : item));
-              void agents.send(project.path, { provider: "codex", prompt: task.prompt }, false, storedFp, false, task.id);
+              void agents.send(project.path, { provider: task.provider, prompt: task.prompt }, false, storedFp, false, task.id);
             }}
             stop={(task) => agents.stop(taskChatKey(task.id))}
             complete={(task) => setTasks((current) => current.map((item) => item.id === task.id && item.status === "review" ? { ...item, status: "done" } : item))} />

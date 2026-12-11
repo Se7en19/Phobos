@@ -1,10 +1,12 @@
 import type { ChatState } from "./chat";
+import { providerNames, type ProviderId } from "../ipc";
 
 export type TaskStatus = "queued" | "running" | "review" | "done" | "failed";
 export type BoardTask = {
   id: string;
   project: string;
   prompt: string;
+  provider: ProviderId;
   status: TaskStatus;
   output?: string;
   error?: string;
@@ -14,14 +16,19 @@ const STORAGE_KEY = "phobos.tasks";
 const statuses = new Set<TaskStatus>(["queued", "running", "review", "done", "failed"]);
 export const taskChatKey = (id: string) => `task:${id}`;
 
+export function restoreTasks(value: unknown): BoardTask[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((task): task is Omit<BoardTask, "provider"> & { provider?: ProviderId } => task &&
+    typeof task.id === "string" && typeof task.project === "string" && typeof task.prompt === "string" &&
+    (task.provider === undefined || (typeof task.provider === "string" && Object.hasOwn(providerNames, task.provider))) &&
+    statuses.has(task.status) && (task.output === undefined || typeof task.output === "string") &&
+    (task.error === undefined || typeof task.error === "string")
+  ).map((task) => recoverTask({ ...task, provider: task.provider ?? "codex" }));
+}
+
 export function loadTasks(): BoardTask[] {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]");
-    return Array.isArray(value) ? value.filter((task): task is BoardTask => task &&
-      typeof task.id === "string" && typeof task.project === "string" && typeof task.prompt === "string" &&
-      statuses.has(task.status) && (task.output === undefined || typeof task.output === "string") &&
-      (task.error === undefined || typeof task.error === "string")
-    ).map(recoverTask) : [];
+    return restoreTasks(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]"));
   } catch {
     return [];
   }

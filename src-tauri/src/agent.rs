@@ -192,10 +192,10 @@ fn permission_mode(auto_edit: bool) -> &'static str {
     if auto_edit { "acceptEdits" } else { "default" }
 }
 
-fn build_command(bin: std::path::PathBuf, project_path: &str, prompt: &str, session_id: Option<&str>, auto_edit: bool, trusted: bool) -> Command {
+fn build_command(bin: std::path::PathBuf, project_path: &str, prompt: &str, session_id: Option<&str>, mode: &str, trusted: bool) -> Command {
     let mut cmd = Command::new(bin);
     cmd.args(["-p", prompt, "--output-format", "stream-json", "--include-partial-messages", "--verbose"])
-        .args(["--permission-mode", permission_mode(auto_edit && trusted)])
+        .args(["--permission-mode", mode])
         .current_dir(project_path)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -216,6 +216,7 @@ fn build_command(bin: std::path::PathBuf, project_path: &str, prompt: &str, sess
 fn build_provider_command(
     provider: ProviderId, bin: std::path::PathBuf, project_path: &str, prompt: &str,
     session_id: Option<&str>, model: Option<&str>, auto_edit: bool, approved: Option<&ProjectConfig>,
+    board_task: bool,
 ) -> Result<Command, String> {
     if session_id.is_some_and(|s| {
         !s.starts_with(|c: char| c.is_ascii_alphanumeric())
@@ -226,7 +227,8 @@ fn build_provider_command(
     let mut cmd = Command::new(&bin);
     match provider {
         ProviderId::Claude => {
-            cmd = build_command(bin, project_path, prompt, session_id, auto_edit, approved.is_some());
+            let mode = if board_task { "plan" } else { permission_mode(auto_edit && approved.is_some()) };
+            cmd = build_command(bin, project_path, prompt, session_id, mode, approved.is_some());
             if let Some(config) = approved {
                 mcp::configure(&mut cmd, provider, project_path, &config.mcp_servers()?);
                 let settings = config.claude_settings()?;
@@ -263,6 +265,20 @@ fn build_provider_command(
     Ok(cmd)
 }
 
+fn board_workspace_command(cmd: Command, sandbox: &std::path::Path, project: &std::path::Path) -> Command {
+    let mut protected = Command::new(sandbox);
+    protected.args(["--new-session", "--die-with-parent", "--unshare-pid", "--bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--ro-bind"])
+        .arg(project).arg(project)
+        .arg("--chdir").arg(project)
+        .arg("--").arg(cmd.get_program()).args(cmd.get_args())
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    for (key, value) in cmd.get_envs() {
+        if let Some(value) = value { protected.env(key, value); }
+        else { protected.env_remove(key); }
+    }
+    protected
+}
+
 #[tauri::command]
 pub async fn start_turn(
     app: AppHandle,
@@ -280,8 +296,8 @@ pub async fn start_turn(
     board_task: Option<bool>,
 ) -> Result<(), String> {
     let board_task = board_task.unwrap_or(false);
-    if board_task && (provider != ProviderId::Codex || auto_edit || session_id.is_some()) {
-        return Err("Board tasks require a fresh Codex read-only session".into());
+    if board_task && (auto_edit || session_id.is_some()) {
+        return Err("Board tasks require a fresh planning or read-only session".into());
     }
     {
         use std::collections::hash_map::Entry;
@@ -292,14 +308,33 @@ pub async fn start_turn(
     let starting = StartingTurn { turns: &turns, id: &turn_id };
     let name = provider.name();
     let bin = provider.binary().ok_or_else(|| format!("{name} is not installed"))?;
+    let workspace = if board_task && provider != ProviderId::Codex {
+        let sandbox = crate::providers::find_in_path("bwrap").ok_or("This board provider requires Bubblewrap to protect the project")?;
+        let path = project_path.clone();
+        let project = tauri::async_runtime::spawn_blocking(move || std::fs::canonicalize(path))
+            .await.map_err(|e| format!("Could not resolve the board project: {e}"))?
+            .map_err(|e| format!("Could not resolve the board project: {e}"))?;
+        Some((sandbox, project))
+    } else {
+        None
+    };
     if provider == ProviderId::Opencode {
         let binary = bin.clone();
         let path = std::path::PathBuf::from(&project_path);
+        let workspace = workspace.clone();
         // Shims such as mise can select another CLI version in the project directory.
-        let version = tauri::async_runtime::spawn_blocking(move || crate::providers::run_version(&binary, Some(&path)))
+        let version = tauri::async_runtime::spawn_blocking(move || {
+            if let Some((sandbox, project)) = workspace {
+                let mut probe = Command::new(binary);
+                probe.env("OPENCODE_DISABLE_PROJECT_CONFIG", "1");
+                crate::providers::command_version(board_workspace_command(probe, &sandbox, &project))
+            } else {
+                crate::providers::run_version(&binary, Some(&path))
+            }
+        })
             .await.unwrap_or_default();
         if !provider.chat_supported(version.as_deref()) {
-            return Err("OpenCode chat requires a supported V2 release (2.5.1 or newer)".into());
+            return Err("OpenCode requires a supported V2 release (2.5.1 or newer)".into());
         }
     }
     let switching = !board_task && turns.providers.lock().unwrap().get(&project_path).is_some_and(|last| *last != provider);
@@ -313,12 +348,19 @@ pub async fn start_turn(
             emit(&app, &turn_id, &AgentEvent::Tool { name: "Git checkpoint".into(), summary: reference });
         }
     }
-    let path = project_path.clone();
+    let path = match &workspace {
+        Some((_, project)) => project.to_str().ok_or("Choose a board project with a UTF-8 path")?.to_owned(),
+        None => project_path.clone(),
+    };
     let mut cmd = tauri::async_runtime::spawn_blocking(move || {
         let config = read_config(&path);
         let trusted = config.is_trusted(trusted_fingerprint.as_deref());
         let prompt = apply_shared_rules(apply_skill(prompt, &config, trusted, skill.as_deref())?, &config, trusted);
-        build_provider_command(provider, bin, &path, &prompt, session_id.as_deref(), model.as_deref(), auto_edit, trusted.then_some(&config))
+        let cmd = build_provider_command(provider, bin, &path, &prompt, session_id.as_deref(), model.as_deref(), auto_edit, trusted.then_some(&config), board_task)?;
+        if let Some((sandbox, project)) = workspace {
+            return Ok(board_workspace_command(cmd, &sandbox, &project));
+        }
+        Ok::<_, String>(cmd)
     }).await.map_err(|e| format!("Could not prepare the agent turn: {e}"))??;
     let (child, stdout, mut stderr) = {
         let mut active = turns.active.lock().unwrap();
@@ -559,7 +601,7 @@ mod tests {
 
     #[test]
     fn provider_commands_keep_restricted_modes_when_resuming() {
-        let build = |provider| build_provider_command(provider, "cli".into(), ".", "--help", Some("sess_1"), None, true, None).unwrap();
+        let build = |provider| build_provider_command(provider, "cli".into(), ".", "--help", Some("sess_1"), None, true, None, false).unwrap();
         let args = |command: &Command| command.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
         let codex = args(&build(ProviderId::Codex));
         assert!(codex.windows(2).any(|w| w == ["--sandbox", "read-only"]));
@@ -576,6 +618,28 @@ mod tests {
     }
 
     #[test]
+    fn board_providers_plan_with_the_project_mounted_read_only() {
+        use std::path::Path;
+        let args = |command: &Command| command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        for provider in [ProviderId::Claude, ProviderId::Opencode, ProviderId::Command] {
+            let native = build_provider_command(provider, "/fixture/cli".into(), "/project", "Review", None, None, false, None, true).unwrap();
+            let mode = if provider == ProviderId::Opencode { "--agent" } else { "--permission-mode" };
+            assert!(args(&native).windows(2).any(|window| window == [mode, "plan"]));
+            let wrapped = board_workspace_command(native, Path::new("/fixture/bwrap"), Path::new("/project"));
+            let wrapped_args = args(&wrapped);
+            assert!(wrapped_args.windows(3).any(|window| window == ["--ro-bind", "/project", "/project"]));
+            assert!(wrapped_args.windows(2).any(|window| window == ["--dev", "/dev"]));
+            assert!(wrapped_args.windows(2).any(|window| window == ["--", "/fixture/cli"]));
+            if provider == ProviderId::Opencode {
+                assert!(wrapped.get_envs().any(|(key, value)| key == "OPENCODE_DISABLE_PROJECT_CONFIG"
+                    && value.is_some_and(|value| value == "1")));
+            }
+        }
+        let codex = build_provider_command(ProviderId::Codex, "/fixture/codex".into(), "/project", "Review", None, None, false, None, true).unwrap();
+        assert!(args(&codex).windows(2).any(|window| window == ["--sandbox", "read-only"]));
+    }
+
+    #[test]
     fn shared_mcp_uses_the_reviewed_snapshot_at_launch() {
         let dir = std::env::temp_dir().join(format!("phobos-mcp-{}", std::process::id()));
         std::fs::create_dir_all(dir.join(".phobos")).unwrap();
@@ -587,7 +651,7 @@ mod tests {
         assert!(reviewed.problem.is_none());
         assert_eq!(reviewed.files[0].content, before);
         let build = |provider, config: &ProjectConfig, approved: Option<&str>| {
-            build_provider_command(provider, "cli".into(), project, "prompt", Some("session"), None, false, config.is_trusted(approved).then_some(config)).unwrap()
+            build_provider_command(provider, "cli".into(), project, "prompt", Some("session"), None, false, config.is_trusted(approved).then_some(config), false).unwrap()
         };
         let approved = Some(reviewed.fingerprint.as_str());
         let codex = build(ProviderId::Codex, &reviewed, approved);
@@ -631,7 +695,7 @@ mod tests {
         let settings = |provider, config: &ProjectConfig, approval| {
             let command = build_provider_command(
                 provider, "cli".into(), project, "fixture", None, None, false,
-                config.is_trusted(approval).then_some(config),
+                config.is_trusted(approval).then_some(config), false,
             ).unwrap();
             command.get_args().find_map(|arg| {
                 arg.to_str()?.strip_prefix("--settings=").map(str::to_owned)
@@ -659,7 +723,7 @@ mod tests {
     #[ignore]
     fn real_claude_turn_streams_text_and_finishes() {
         let bin = crate::providers::find_in_path("claude").expect("claude");
-        let mut cmd = build_command(bin, ".", "Responde solo con la palabra: hola", None, false, false);
+        let mut cmd = build_command(bin, ".", "Responde solo con la palabra: hola", None, "default", false);
         let out = cmd.args(["--model", "haiku"]).output().expect("spawn");
         let events: Vec<_> = String::from_utf8_lossy(&out.stdout).lines().flat_map(normalize).collect();
         assert!(events.iter().any(|e| matches!(e, AgentEvent::Session { .. })), "{events:?}");
@@ -668,7 +732,7 @@ mod tests {
         // reanudar con la sesión devuelta
         let sid = events.iter().find_map(|e| if let AgentEvent::Session { session_id } = e { Some(session_id.clone()) } else { None }).unwrap();
         let bin = crate::providers::find_in_path("claude").unwrap();
-        let out2 = build_command(bin, ".", "¿Qué palabra dijiste? Una sola palabra", Some(&sid), false, false).args(["--model", "haiku"]).output().unwrap();
+        let out2 = build_command(bin, ".", "¿Qué palabra dijiste? Una sola palabra", Some(&sid), "default", false).args(["--model", "haiku"]).output().unwrap();
         let ev2: Vec<_> = String::from_utf8_lossy(&out2.stdout).lines().flat_map(normalize).collect();
         assert!(matches!(ev2.last(), Some(AgentEvent::Done { ok: true, .. })), "{ev2:?}");
     }
@@ -753,7 +817,7 @@ mod tests {
 
     #[test]
     fn untrusted_project_loads_only_user_settings() {
-        let args = |t| build_command("claude".into(), ".", "x", None, false, t).get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let args = |t| build_command("claude".into(), ".", "x", None, "default", t).get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
         let untrusted = args(false);
         assert!(untrusted.windows(2).any(|w| w == ["--setting-sources", "user"]));
         assert!(untrusted.contains(&"--strict-mcp-config".to_string()));

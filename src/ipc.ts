@@ -8,6 +8,7 @@ export type ProviderStatus = {
   version: string | null;
   signed_in: boolean | null;
   chat_supported: boolean;
+  board_supported: boolean;
   check_ms: number;
 };
 export type ProviderId = ProviderStatus["id"];

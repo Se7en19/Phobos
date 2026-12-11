@@ -23,6 +23,7 @@ pub struct ProviderStatus {
     /// None = no se puede saber (el CLI no deja un archivo de sesión conocido).
     pub signed_in: Option<bool>,
     pub chat_supported: bool,
+    pub board_supported: bool,
     pub check_ms: u64,
 }
 
@@ -86,12 +87,14 @@ pub fn find_in_path(bin: &str) -> Option<PathBuf> {
 
 // ponytail: sin crate de timeout; el hilo queda colgado si el CLI nunca termina (se limpia al cerrar la app)
 pub fn run_version(bin: &Path, cwd: Option<&Path>) -> Option<String> {
-    let bin = bin.to_path_buf();
-    let cwd = cwd.map(Path::to_path_buf);
+    let mut cmd = Command::new(bin);
+    if let Some(cwd) = cwd { cmd.current_dir(cwd); }
+    command_version(cmd)
+}
+
+pub fn command_version(mut cmd: Command) -> Option<String> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let mut cmd = Command::new(bin);
-        if let Some(cwd) = cwd { cmd.current_dir(cwd); }
         let out = cmd.arg("--version").stdin(Stdio::null()).output();
         let _ = tx.send(out);
     });
@@ -115,6 +118,7 @@ fn check(p: &Provider) -> ProviderStatus {
         version,
         signed_in,
         chat_supported,
+        board_supported: chat_supported && (p.id == ProviderId::Codex || find_in_path("bwrap").is_some()),
         check_ms: t0.elapsed().as_millis() as u64,
     }
 }

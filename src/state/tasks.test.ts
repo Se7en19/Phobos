@@ -1,9 +1,19 @@
 import { expect, it } from "vitest";
 import { applyEvent, emptyChat, startTurn } from "./chat";
-import { recoverTask, settleTasks, taskChatKey, type BoardTask } from "./tasks";
+import { recoverTask, restoreTasks, settleTasks, taskChatKey, type BoardTask } from "./tasks";
+
+it("keeps saved provider assignments and migrates earlier Codex tasks", () => {
+  const task = { project: "/project", prompt: "Review", status: "queued" };
+  const restored = restoreTasks([
+    { ...task, id: "old" },
+    { ...task, id: "new", provider: "claude" },
+    { ...task, id: "invalid", provider: "unknown" },
+  ]);
+  expect(restored.map(({ id, provider }) => [id, provider])).toEqual([["old", "codex"], ["new", "claude"]]);
+});
 
 it("moves only settled tasks and records interrupted runs for retry", () => {
-  const task = (id: string): BoardTask => ({ id, project: "/project", prompt: id, status: "running" });
+  const task = (id: string): BoardTask => ({ id, project: "/project", prompt: id, provider: "codex", status: "running" });
   const message = (text: string) => applyEvent(startTurn(emptyChat, { provider: "codex", prompt: "Review" }, text), { kind: "text", text });
   const first = message("First result");
   const second = message("Second result");
