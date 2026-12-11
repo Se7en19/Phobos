@@ -59,3 +59,28 @@ export function turnInput(chat: ChatState, request: TurnRequest, retry: boolean)
   const plan = planPath ? `\nProject plan: ${planPath}\n` : "";
   return { prompt: `Recent conversation for context:\n${context}\n${plan}\nCurrent request:\n${prompt}`, sessionId };
 }
+
+const HISTORY = "phobos.chats";
+const KEEP = 40;
+
+/** Chats guardados: un turno que quedó a medias vuelve como error, sin turnId vivo. */
+export function restoreChats(raw: unknown): Record<string, ChatState> {
+  const out: Record<string, ChatState> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [key, c] of Object.entries(raw as Record<string, ChatState>)) {
+    if (!Array.isArray(c?.messages)) continue;
+    const messages = c.messages.map((m): Msg => m.role === "assistant" && m.status === "streaming" ? { ...m, status: "error", error: "Interrupted when Phobos closed" } : m);
+    out[key] = { messages, sessionId: c.sessionId, lastTurn: c.lastTurn };
+  }
+  return out;
+}
+
+export const loadChats = () => {
+  try { return restoreChats(JSON.parse(localStorage.getItem(HISTORY) ?? "{}")); } catch { return {}; }
+};
+
+export function saveChats(chats: Record<string, ChatState>) {
+  const keep = Object.entries(chats).filter(([key, c]) => !key.startsWith("task:") && c.messages.length)
+    .map(([key, c]) => [key, { ...c, turnId: undefined, messages: c.messages.slice(-KEEP) }]);
+  try { localStorage.setItem(HISTORY, JSON.stringify(Object.fromEntries(keep))); } catch { /* sin persistencia, el chat sigue en memoria */ }
+}

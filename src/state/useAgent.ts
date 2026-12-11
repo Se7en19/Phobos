@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { startTurn as ipcStart, stopTurn } from "../ipc";
-import { applyEvent, emptyChat, startTurn, turnInput, type AgentEvent, type ChatState, type TurnRequest } from "./chat";
+import { applyEvent, emptyChat, loadChats, saveChats, startTurn, turnInput, type AgentEvent, type ChatState, type TurnRequest } from "./chat";
 import { graphAfterTurn } from "./projects";
 import { taskChatKey } from "./tasks";
 
 type Envelope = AgentEvent & { turn_id: string };
 
 export function useAgent() {
-  const [chats, setChats] = useState<Record<string, ChatState>>({});
+  const [chats, setChats] = useState<Record<string, ChatState>>(loadChats);
   const turns = useRef(new Map<string, { key: string; stopped: boolean }>());
   const listener = useRef<Promise<UnlistenFn> | null>(null);
+
+  useEffect(() => { if (!Object.values(chats).some((c) => c.turnId)) saveChats(chats); }, [chats]);
 
   useEffect(() => {
     let active = true;

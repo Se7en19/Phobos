@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { applyEvent, emptyChat, startTurn, turnInput } from "./chat";
+import { applyEvent, emptyChat, restoreChats, startTurn, turnInput } from "./chat";
 
 test("un turno: texto en trozos, herramienta y cierre", () => {
   let s = startTurn(emptyChat, { provider: "claude", prompt: "hola" }, "t1");
@@ -45,4 +45,12 @@ test("un cambio de proveedor pasa el contexto y el plan sin reutilizar la sesió
 
   chat = applyEvent(chat, { kind: "session", session_id: "codex-session" });
   expect(turnInput(chat, { provider: "claude", prompt: "Continúa" }, false).sessionId).toBeUndefined();
+});
+
+test("restaurar: un turno a medias vuelve como error y no se guardan las tareas", () => {
+  const streaming = startTurn(emptyChat, { provider: "claude", prompt: "x" }, "t1");
+  const restored = restoreChats({ "/p": streaming });
+  expect(restored["/p"].turnId).toBeUndefined();
+  expect(restored["/p"].messages[1]).toMatchObject({ status: "error" });
+  expect(restoreChats("basura")).toEqual({});
 });
