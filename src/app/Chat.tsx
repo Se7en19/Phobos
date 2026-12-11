@@ -8,14 +8,14 @@ import type { ChatState, Msg, TurnRequest } from "../state/chat";
 
 const chatProviders: ProviderId[] = ["claude", "codex", "opencode", "command"];
 
-function NoProject({ recent, user, open, openRecent }: { recent: Project[]; user: string; open: () => void; openRecent: (p: Project) => void }) {
+export function NoProject({ recent, user, open, openRecent, title = "No project open" }: { recent: Project[]; user: string; open: () => void; openRecent: (p: Project) => void; title?: string }) {
   return (
     <main className="scroll-area" style={{ padding: "48px 24px", display: "flex", alignItems: "center", justifyContent: "center" }}>
       <div style={{ maxWidth: 520, width: "100%", display: "flex", flexDirection: "column", gap: 20 }}>
         <div className="empty-state">
           <div className="empty-state-icon"><Icon name="folder-open" /></div>
           <div>
-            <h1 style={{ margin: "0 0 4px", fontSize: 16, fontWeight: 600 }}>No project open</h1>
+            <h1 style={{ margin: "0 0 4px", fontSize: 16, fontWeight: 600 }}>{title}</h1>
             <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>Open a local repository to assign tasks and run coding agents.</p>
           </div>
           <button type="button" className="btn btn-primary" onClick={open}>Open a project</button>

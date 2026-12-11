@@ -10,20 +10,14 @@ import { emptyWorkspace, type Workspace } from "./state/editor";
 import { loadTasks, saveTasks, settleTasks, taskChatKey } from "./state/tasks";
 import { Splash } from "./app/Splash";
 import { Sidebar, type NavTarget } from "./app/Sidebar";
-import { Chat } from "./app/Chat";
+import { Chat, NoProject } from "./app/Chat";
 import { TaskBoard } from "./app/TaskBoard";
-import { Placeholder } from "./app/Placeholder";
 import { Settings, NotBuilt } from "./app/Settings";
 import { Connections } from "./app/Connections";
 import { Appearance } from "./app/Appearance";
 import { ProjectGraph, SharedJsonSettings, SharedRules, SharedSkills } from "./app/ProjectSettings";
 
 const Editor = lazy(() => import("./app/Editor"));
-
-const PLACEHOLDERS: Partial<Record<NavTarget, [string, string]>> = {
-  workspaces: ["Workspaces", "a later phase"],
-  more: ["More", "a later phase"],
-};
 
 export default function App() {
   const [splash, setSplash] = useState(() => !loadPrefs().reduceMotion);
@@ -112,6 +106,8 @@ export default function App() {
   const go = (t: NavTarget) => {
     setTaskBoard(false);
     if (t === "agents" || t === "integrations") { setSettingsPage(t === "agents" ? "Connections" : "Graph"); setNav("settings"); return; }
+    // ponytail: More abre Settings donde lo dejaste; Stitch no trae pantalla propia para More
+    if (t === "more") { setNav("settings"); return; }
     if (t === "chat") setMode("chat");
     setNav(t);
   };
@@ -142,7 +138,7 @@ export default function App() {
 
   if (splash) return <Splash onDone={() => setSplash(false)} />;
 
-  const placeholder = PLACEHOLDERS[nav];
+  const placeholder = nav === "workspaces";
   const showingEditor = nav === "chat" && mode === "editor" && !taskBoard;
   const onTrust = (reviewed: ProjectConfig) => {
     if (project) {
@@ -193,7 +189,7 @@ export default function App() {
             )}
           </div>
         </header>
-        {placeholder ? <Placeholder title={placeholder[0]} phase={placeholder[1]} />
+        {placeholder ? <NoProject title="Workspaces" recent={recent} user={user} open={pickFolder} openRecent={(p) => use(p.path)} />
           : taskBoard && project ? <TaskBoard key={project.path} project={project.path} tasks={projectTasks} chats={agents.chats} providers={providers}
             storageError={taskStorageError} reviewRequired={hasSharedConfig && trust !== "yes"} onTrust={onTrust}
             add={(prompt, provider) => {
