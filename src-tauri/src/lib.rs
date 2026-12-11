@@ -8,6 +8,7 @@ mod mcp;
 mod plugins;
 mod providers;
 mod terminal;
+mod usage;
 
 use tauri::Manager;
 
@@ -23,6 +24,7 @@ pub fn run() {
             attachments::read_image,
             attachments::open_pdf,
             providers::list_models,
+            usage::provider_usage,
             providers::git_branch,
             providers::git_branches,
             providers::git_checkout,
@@ -33,6 +35,7 @@ pub fn run() {
             agent::stop_turn,
             agent::project_config,
             editor::editor_list,
+            editor::editor_search,
             editor::editor_read,
             editor::editor_save,
             editor::editor_open_rules,

@@ -17,8 +17,19 @@ export type Msg =
 /** shown: lo que el chat muestra del turno (texto con marcadores y archivos), no lo que recibe el CLI. */
 export type Shown = { text: string; files: string[]; pasted: Record<string, string> };
 export type TurnRequest = { provider: ProviderId; prompt: string; shown?: Shown; model?: string; effort?: string; images?: string[]; planPath?: string; skill?: string };
-export type ChatState = { messages: Msg[]; sessionId?: string; turnId?: string; lastTurn?: TurnRequest };
+export type ChatState = { messages: Msg[]; sessionId?: string; turnId?: string; lastTurn?: TurnRequest; projectPath?: string; updatedAt?: number };
 export const emptyChat: ChatState = { messages: [] };
+
+/** Los chats antiguos usan la ruta del proyecto como clave. */
+export function projectChats(chats: Record<string, ChatState>, project: string) {
+  return Object.entries(chats).filter(([key, chat]) => !key.startsWith("task:") && (chat.projectPath === project || (!chat.projectPath && key === project)) && chat.messages.length > 0)
+    .sort((a, b) => (b[1].updatedAt ?? 0) - (a[1].updatedAt ?? 0));
+}
+
+export function chatTitle(chat: ChatState) {
+  const first = chat.messages.find((message) => message.role === "user");
+  return first?.text.replace(/\s+/g, " ").trim().slice(0, 70) || "New chat";
+}
 
 export function expandPastedText(text: string, pasted: Record<string, string>) {
   return text.replace(/\[Pasted text #\d+ \+\d+ lines\]/g, (marker) => pasted[marker] ?? marker);
@@ -97,7 +108,6 @@ export function turnInput(chat: ChatState, request: TurnRequest, retry: boolean)
 }
 
 const HISTORY = "phobos.chats";
-const KEEP = 40;
 
 /** Chats guardados: un turno que quedó a medias vuelve como error, sin turnId vivo. */
 export function restoreChats(raw: unknown): Record<string, ChatState> {
@@ -108,7 +118,7 @@ export function restoreChats(raw: unknown): Record<string, ChatState> {
     const messages = c.messages.map((m): Msg => m.role === "assistant" && m.status === "streaming" ? { ...m, status: "error", error: "Interrupted when Phobos closed" }
       // Chats de antes guardaban solo cuántas imágenes había, no sus rutas.
       : m.role === "user" && m.images !== undefined && !Array.isArray(m.images) ? { ...m, images: undefined } : m);
-    out[key] = { messages, sessionId: c.sessionId, lastTurn: c.lastTurn };
+    out[key] = { messages, sessionId: c.sessionId, lastTurn: c.lastTurn, projectPath: c.projectPath, updatedAt: c.updatedAt };
   }
   return out;
 }
@@ -119,6 +129,6 @@ export const loadChats = () => {
 
 export function saveChats(chats: Record<string, ChatState>) {
   const keep = Object.entries(chats).filter(([key, c]) => !key.startsWith("task:") && c.messages.length)
-    .map(([key, c]) => [key, { ...c, turnId: undefined, messages: c.messages.slice(-KEEP) }]);
-  try { localStorage.setItem(HISTORY, JSON.stringify(Object.fromEntries(keep))); } catch { /* sin persistencia, el chat sigue en memoria */ }
+    .map(([key, c]) => [key, { ...c, turnId: undefined }]);
+  try { localStorage.setItem(HISTORY, JSON.stringify(Object.fromEntries(keep))); return true; } catch { return false; }
 }

@@ -2,6 +2,26 @@
 import { useSyncExternalStore } from "react";
 import type { ProviderId } from "../ipc";
 
+export function formatQuota(value: unknown): string {
+  const result = value as { rateLimits?: Quota; rateLimitsByLimitId?: Record<string, Quota> } | null;
+  const buckets = Object.entries(result?.rateLimitsByLimitId ?? {});
+  if (!buckets.length && result?.rateLimits) buckets.push(["Codex", result.rateLimits]);
+  const lines = buckets.flatMap(([id, quota]) => {
+    if (!quota) return [];
+    const windows = [quota.primary, quota.secondary].flatMap((window) => {
+      if (!window || typeof window.usedPercent !== "number" || !Number.isFinite(window.usedPercent)) return [];
+      const duration = window.windowDurationMins != null ? ` (${window.windowDurationMins} min)` : "";
+      const reset = window.resetsAt != null && Number.isFinite(window.resetsAt) ? `; resets ${new Date(window.resetsAt * 1000).toLocaleString()}` : "";
+      return [`- ${Math.max(0, Math.min(100, 100 - window.usedPercent))}% remaining${duration}${reset}`];
+    });
+    return windows.length ? [`**${quota.limitName || quota.normalModelSlug || id}**\n${windows.join("\n")}`] : [];
+  });
+  return lines.length ? `Account quota reported by Codex:\n\n${lines.join("\n\n")}` : "Codex did not report an available quota for this account.";
+}
+
+type Quota = { limitName?: string | null; normalModelSlug?: string | null; primary?: QuotaWindow | null; secondary?: QuotaWindow | null };
+type QuotaWindow = { usedPercent: number; windowDurationMins?: number | null; resetsAt?: number | null };
+
 export type Turn = { ts: number; provider: ProviderId; ok: boolean; costUsd?: number; durationMs?: number };
 const KEY = "phobos.usage";
 const DAY = 86_400_000;

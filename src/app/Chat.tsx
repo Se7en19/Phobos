@@ -102,7 +102,7 @@ function Conversation({ agent, autoEdit }: { agent: Agent; autoEdit: boolean }) 
   );
 }
 
-export function Chat(p: { project: Project | null; recent: Project[]; user: string; branch: string | null; refreshBranch: () => void; providers: ProviderStatus[] | null; agent: Agent; open: () => void; openRecent: (p: Project) => void }) {
+export function Chat(p: { project: Project | null; recent: Project[]; user: string; branch: string | null; refreshBranch: () => void; providers: ProviderStatus[] | null; agent: Agent; open: () => void; openRecent: (p: Project) => void; openSettings: (page: string) => void }) {
   const [autoEdit, setAutoEdit] = useState<EditModes>({ claude: false, codex: true });
   const prefs = usePrefs();
   // Una frase por chat nuevo: se elige al montar el estado vacío y no cambia mientras se escribe.
@@ -111,7 +111,7 @@ export function Chat(p: { project: Project | null; recent: Project[]; user: stri
   const wasEmpty = useRef(empty);
   useEffect(() => { if (empty && !wasEmpty.current) setPhrase(greet(prefs.profileName.trim() || p.user, undefined, undefined, p.project?.name)); wasEmpty.current = empty; }, [empty, prefs.profileName, p.user, p.project?.name]);
   if (!p.project) return <NoProject recent={p.recent} user={p.user} open={p.open} openRecent={p.openRecent} />;
-  const composer = <Composer project={p.project} recent={p.recent} user={p.user} branch={p.branch} refreshBranch={p.refreshBranch} openProject={p.openRecent} pickFolder={p.open} providers={p.providers} agent={p.agent} autoEdit={autoEdit}
+  const composer = <Composer project={p.project} recent={p.recent} user={p.user} branch={p.branch} refreshBranch={p.refreshBranch} openProject={p.openRecent} pickFolder={p.open} providers={p.providers} agent={p.agent} autoEdit={autoEdit} openSettings={p.openSettings}
     setAutoEdit={(provider, enabled) => setAutoEdit((modes) => ({ ...modes, [provider]: enabled }))} />;
   const lastProvider = p.agent.chat.lastTurn?.provider;
   const retryAutoEdit = lastProvider === "codex" ? autoEdit.codex : lastProvider === "claude" && autoEdit.claude;

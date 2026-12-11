@@ -1,5 +1,27 @@
-import { expect, test } from "vitest";
-import { applyEvent, emptyChat, expandPastedText, fullText, preservesPastedMarkers, restoreChats, startTurn, turnInput } from "./chat";
+import { expect, test, vi } from "vitest";
+import { applyEvent, chatTitle, emptyChat, expandPastedText, fullText, preservesPastedMarkers, projectChats, restoreChats, saveChats, startTurn, turnInput } from "./chat";
+
+test("los chats antiguos y nuevos aparecen en su proyecto, sin mezclar tareas", () => {
+  const old = startTurn(emptyChat, { provider: "codex", prompt: "  Chat anterior\ncon detalle  " }, "1");
+  const current = { ...startTurn(emptyChat, { provider: "codex", prompt: "Chat nuevo" }, "2"), projectPath: "/p", updatedAt: 10 };
+  const other = { ...current, projectPath: "/other" };
+  const chats = { "/p": old, "chat:new": current, "chat:other": other, "task:1": current };
+  expect(projectChats(chats, "/p").map(([key]) => key)).toEqual(["chat:new", "/p"]);
+  expect(chatTitle(old)).toBe("Chat anterior con detalle");
+  expect(restoreChats(chats)["chat:new"]).toMatchObject({ projectPath: "/p", updatedAt: 10 });
+});
+
+test("guardar conserva conversaciones completas y excluye tareas", () => {
+  const data = new Map<string, string>();
+  vi.stubGlobal("localStorage", { setItem: (key: string, value: string) => data.set(key, value) });
+  try {
+    const messages = Array.from({ length: 42 }, (_, i) => ({ role: "user" as const, text: `mensaje ${i}` }));
+    expect(saveChats({ "/p": { messages }, "task:1": { messages } })).toBe(true);
+    const saved = JSON.parse(data.get("phobos.chats")!);
+    expect(saved["/p"].messages).toHaveLength(42);
+    expect(saved["task:1"]).toBeUndefined();
+  } finally { vi.unstubAllGlobals(); }
+});
 
 test("el texto pegado se restaura sin reemplazar marcadores dentro del contenido", () => {
   const first = "[Pasted text #1 +5 lines]", second = "[Pasted text #2 +6 lines]";

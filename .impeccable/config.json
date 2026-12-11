@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "ai-color-palette",
+        "value": "*",
+        "files": [
+          "src/components/ui/kokonut-ai-reasoning.tsx"
+        ],
+        "createdAt": "2026-12-11T21:11:14.299Z",
+        "reason": "El usuario solicitó integrar el componente de Kokonut proporcionado con su paleta original."
+      }
+    ]
+  }
+}

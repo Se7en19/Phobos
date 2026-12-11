@@ -169,6 +169,38 @@ fn list(project: &str, directory: &str) -> Result<Vec<Entry>, String> {
     Ok(entries)
 }
 
+#[derive(Serialize)]
+pub struct SearchEntry { path: String, directory: bool }
+
+fn search(project: &str, query: &str) -> Result<Vec<SearchEntry>, String> {
+    project_root(project)?;
+    let query = query.to_lowercase();
+    let mut pending = vec![String::new()];
+    let mut matches = Vec::new();
+    let mut visited = 0;
+    // shortcut: scan at most 20,000 entries and skip generated directories; use an index for larger projects.
+    while let Some(dir) = pending.pop() {
+        let entries = match list(project, &dir) { Ok(entries) => entries, Err(_) if !dir.is_empty() => continue, Err(e) => return Err(e) };
+        for entry in entries {
+            visited += 1;
+            if visited > 20_000 { break; }
+            let path = if dir.is_empty() { entry.name.clone() } else { format!("{dir}/{}", entry.name) };
+            if path.to_lowercase().contains(&query) { matches.push(SearchEntry { path: path.clone(), directory: entry.directory }); }
+            if entry.directory && !matches!(entry.name.as_str(), "node_modules" | "target" | "dist" | "build" | ".git") { pending.push(path); }
+        }
+        if visited > 20_000 { break; }
+    }
+    matches.sort_unstable_by(|a, b| a.path.len().cmp(&b.path.len()).then_with(|| a.path.cmp(&b.path)));
+    matches.truncate(50);
+    Ok(matches)
+}
+
+#[tauri::command]
+pub async fn editor_search(project: String, query: String) -> Result<Vec<SearchEntry>, String> {
+    if query.len() > 256 { return Err("Search is too long".into()); }
+    tauri::async_runtime::spawn_blocking(move || search(&project, &query)).await.map_err(|e| e.to_string())?
+}
+
 fn revision(meta: &Metadata, bytes: &[u8]) -> String {
     format!(
         "{}:{}:{}:{}:{:x}",
@@ -593,6 +625,21 @@ pub async fn editor_save(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_finds_paths_without_following_symlinks() {
+        let root = std::env::temp_dir().join(format!("phobos-search-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::write(root.join("docs/Hello world.md"), "hello").unwrap();
+        std::os::unix::fs::symlink("docs", root.join("linked")).unwrap();
+        let path = root.to_str().unwrap();
+        let found = search(path, "HELLO").unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path, "docs/Hello world.md");
+        assert!(search(path, "linked").unwrap().is_empty());
+        assert!(search(path, "docs").unwrap().iter().any(|e| e.directory && e.path == "docs"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn project_files_reject_links_and_saves_detect_conflicts() {

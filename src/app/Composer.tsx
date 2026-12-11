@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Icon } from "../ui/Icon";
 import { usePrefs } from "../state/prefs";
@@ -8,7 +8,7 @@ import { Popover } from "../ui/Popover";
 import { BranchMenu } from "./BranchMenu";
 import { Viewer } from "../ui/Viewer";
 import { toast } from "../ui/toast";
-import { saveImage, providerNames, isReady, type ProjectConfig, type ProviderId, type ProviderStatus } from "../ipc";
+import { saveImage, searchFiles, providerNames, isReady, type ProjectConfig, type ProviderId, type ProviderStatus } from "../ipc";
 import { tildePath, type Project } from "../state/projects";
 import type { ChatState, TurnRequest } from "../state/chat";
 import { expandPastedText, preservesPastedMarkers } from "../state/chat";
@@ -21,9 +21,9 @@ const rel = (project: Project, f: string) => (f.startsWith(`${project.path}/`) ?
 const baseName = (f: string) => f.slice(f.lastIndexOf("/") + 1);
 
 // Barra de tareas: bandeja de archivos sobre una hoja con el texto, y debajo modo, modelo y envío.
-export function Composer({ project, recent, user, branch, providers, agent, autoEdit, setAutoEdit, openProject, pickFolder, refreshBranch }: {
+export function Composer({ project, recent, user, branch, providers, agent, autoEdit, setAutoEdit, openProject, pickFolder, refreshBranch, openSettings }: {
   project: Project; recent: Project[]; user: string; branch: string | null; providers: ProviderStatus[] | null; agent: Agent; autoEdit: EditModes; setAutoEdit: (provider: keyof EditModes, enabled: boolean) => void;
-  openProject: (p: Project) => void; pickFolder: () => void; refreshBranch: () => void;
+  openProject: (p: Project) => void; pickFolder: () => void; refreshBranch: () => void; openSettings: (page: string) => void;
 }) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState<string[]>([]);
@@ -36,6 +36,11 @@ export function Composer({ project, recent, user, branch, providers, agent, auto
   const [models, setModels] = useState<Partial<Record<ProviderId, string>>>({});
   const [planPath, setPlanPath] = useState("");
   const [skill, setSkill] = useState("");
+  const [cursor, setCursor] = useState(0);
+  const [dismissed, setDismissed] = useState(false);
+  const [activeOption, setActiveOption] = useState(0);
+  const [search, setSearch] = useState<{ path: string; directory: boolean }[]>([]);
+  const [searchError, setSearchError] = useState("");
   const area = useRef<HTMLTextAreaElement>(null);
   const last = agent.chat.lastTurn;
   const prefs = usePrefs();
@@ -51,6 +56,43 @@ export function Composer({ project, recent, user, branch, providers, agent, auto
   const streaming = !!agent.chat.turnId;
   const canSend = ready && !streaming && text.trim().length > 0;
   const canSee = provider !== "command";
+  const before = text.slice(0, cursor);
+  const slash = before.match(/^\/(\S*)$/);
+  const mention = before.match(/(?:^|\s)@([^\s@]*)$/);
+  const trigger = !dismissed ? slash ? { kind: "slash" as const, query: slash[1], start: 0 } : mention ? { kind: "mention" as const, query: mention[1], start: cursor - mention[1].length - 1 } : null : null;
+  const query = trigger?.query ?? "";
+  const kind = trigger?.kind;
+  useEffect(() => {
+    if (kind !== "mention") return;
+    let live = true;
+    setSearch([]); setSearchError("");
+    const timer = setTimeout(() => { void searchFiles(project.path, query).then((items) => { if (live) setSearch(items); }, (e) => { if (live) setSearchError(String(e)); }); }, 120);
+    return () => { live = false; clearTimeout(timer); };
+  }, [kind, query, project.path]);
+  useEffect(() => { setActiveOption(0); }, [kind, query]);
+  const commands = [
+    { label: "/usage", detail: "Account usage", action: "usage" },
+    ...["Overview", "Appearance", "Connections", "Models & defaults", "Usage & limits", "Skills", "Plugins", "MCP servers", "Hooks", "Rules", "Project settings"].map((page) => ({ label: page, detail: "Settings", action: `settings:${page}` })),
+    ...agent.skills.map((name) => ({ label: `/${name}`, detail: agent.trust === "yes" ? "Project skill" : "Trust project to use", action: `skill:${name}` })),
+  ].filter((item) => `${item.label} ${item.detail}`.toLowerCase().includes(query.toLowerCase()));
+  const options = kind === "slash" ? commands : search.map((entry) => ({ label: entry.path, detail: entry.directory ? "Folder" : "File", action: entry.path }));
+
+  function chooseOption(index: number) {
+    const item = options[index];
+    if (!item || !trigger) return;
+    if (trigger.kind === "slash" && item.action.startsWith("settings:")) { setDismissed(true); openSettings(item.action.slice(9)); return; }
+    if (trigger.kind === "slash" && item.action.startsWith("skill:")) {
+      if (agent.trust !== "yes") { setDismissed(true); setAskTrust(true); return; }
+      setSkill(item.action.slice(6));
+    }
+    const replacement = trigger.kind === "mention" ? `@${/\s/.test(item.action) ? `"${item.action}"` : item.action} ` : item.action === "usage" ? "/usage" : "";
+    const next = text.slice(0, trigger.start) + replacement + text.slice(cursor);
+    if (!preservesPastedMarkers(text, next, pastedText)) return;
+    setText(next); setDismissed(true);
+    const nextCursor = trigger.start + replacement.length;
+    setCursor(nextCursor);
+    requestAnimationFrame(() => { area.current?.focus(); area.current?.setSelectionRange(nextCursor, nextCursor); });
+  }
   // Solo se avisa cuando algo falla; con el proveedor listo no hay texto.
   const status = streaming ? "Streaming response…"
     : providers === null ? "Checking providers…"
@@ -118,6 +160,10 @@ export function Composer({ project, recent, user, branch, providers, agent, auto
       {askTrust && <TrustDialog path={project.path} onTrust={agent.onTrust} onClose={() => setAskTrust(false)} />}
       {preview && <Viewer kind="image" title="Pasted image" onClose={() => setPreview(undefined)}><img className="viewer-img" src={preview} alt="Pasted image" /></Viewer>}
       <div className="chat-col tray">
+        {trigger && <div className="composer-suggestions" role="listbox" id="composer-suggestions" aria-label={kind === "slash" ? "Slash commands" : "Project files"}>
+          <div className="composer-suggestions-title">{kind === "slash" ? "Slash commands" : "Project files and folders"}</div>
+          {options.length ? options.map((item, index) => <button type="button" role="option" id={`composer-option-${index}`} aria-selected={index === Math.min(activeOption, options.length - 1)} key={`${item.detail}:${item.action}`} onMouseDown={(e) => e.preventDefault()} onClick={() => chooseOption(index)}><span>{item.label}</span><small>{item.detail}</small></button>) : <div className="composer-suggestions-empty">{searchError || (kind === "mention" ? "No matching files or folders" : "No matching commands")}</div>}
+        </div>}
         {(files.length > 0 || pasted.length > 0) && (
           <ul className="tray-files" aria-label="Attachments">
             {pasted.map((x, i) => (
@@ -143,10 +189,14 @@ export function Composer({ project, recent, user, branch, providers, agent, auto
             </div>
           )}
           <label htmlFor="composer" className="sr-only">Ask anything or assign a task</label>
-          <textarea id="composer" ref={area} rows={2} placeholder="Describe a task or ask a question" value={text}
-            onChange={(e) => { if (preservesPastedMarkers(text, e.target.value, pastedText)) setText(e.target.value); else toast("Select the whole pasted text marker to remove it", "error"); }} onPaste={(e) => void onPaste(e)}
+          <textarea id="composer" ref={area} rows={2} placeholder="Describe a task or ask a question" value={text} aria-autocomplete="list" aria-controls={trigger ? "composer-suggestions" : undefined} aria-activedescendant={trigger && options.length ? `composer-option-${Math.min(activeOption, options.length - 1)}` : undefined}
+            onSelect={(e) => setCursor(e.currentTarget.selectionStart)}
+            onChange={(e) => { if (preservesPastedMarkers(text, e.target.value, pastedText)) { setText(e.target.value); setCursor(e.target.selectionStart); setDismissed(false); } else toast("Select the whole pasted text marker to remove it", "error"); }} onPaste={(e) => void onPaste(e)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); }
+              if (trigger && e.key === "Escape") { e.preventDefault(); setDismissed(true); }
+              else if (trigger && options.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); setActiveOption((current) => (current + (e.key === "ArrowDown" ? 1 : -1) + options.length) % options.length); }
+              else if (trigger && options.length && (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) && !e.nativeEvent.isComposing) { e.preventDefault(); chooseOption(Math.min(activeOption, options.length - 1)); }
+              else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); }
               else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "u") { e.preventDefault(); if (!streaming) void attach(); }
             }} />
           <div className="tray-bar">

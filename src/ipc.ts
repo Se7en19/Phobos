@@ -24,6 +24,7 @@ export const localUser = () => invoke<string>("local_user");
 
 export type ModelOption = { provider: ProviderId; vendor: string; id: string; label: string };
 export const listModels = () => invoke<ModelOption[]>("list_models");
+export const providerUsage = (provider: ProviderId) => invoke<unknown>("provider_usage", { provider });
 
 export const providerColor = (id: ProviderId) => `var(--provider-${id})`;
 export const isReady = (p: ProviderStatus) => !!p.binary && p.chat_supported && p.signed_in !== false;
@@ -42,6 +43,7 @@ export const projectConfig = (path: string) => invoke<ProjectConfig>("project_co
 export type FileEntry = { name: string; directory: boolean };
 export type DiskDocument = { text: string; revision: string };
 export const listFiles = (project: string, directory: string) => invoke<FileEntry[]>("editor_list", { project, directory });
+export const searchFiles = (project: string, query: string) => invoke<{ path: string; directory: boolean }[]>("editor_search", { project, query });
 export const readDocument = (project: string, path: string) => invoke<DiskDocument>("editor_read", { project, path });
 export const sharedRulesPath = ".phobos/rules.md";
 export const openRules = (project: string) => invoke<DiskDocument>("editor_open_rules", { project });
