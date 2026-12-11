@@ -737,6 +737,25 @@ mod tests {
         assert!(matches!(ev2.last(), Some(AgentEvent::Done { ok: true, .. })), "{ev2:?}");
     }
 
+    /// Contra los CLIs reales: `PHOBOS_PROVIDER=codex cargo test -- --ignored real_provider` (codex, command u opencode).
+    #[test]
+    #[ignore]
+    fn real_provider_turn_streams_text_and_finishes() {
+        let id = std::env::var("PHOBOS_PROVIDER").unwrap_or_else(|_| "codex".into());
+        let provider: ProviderId = serde_json::from_value(serde_json::json!(id)).expect("provider id");
+        let bin = provider.binary().expect("binary in PATH");
+        let run = |session: Option<&str>, prompt: &str| {
+            let out = build_provider_command(provider, bin.clone(), ".", prompt, session, None, false, None, false).unwrap().output().expect("spawn");
+            let events: Vec<_> = String::from_utf8_lossy(&out.stdout).lines().flat_map(|l| normalize_provider(provider, l)).collect();
+            assert!(events.iter().any(|e| matches!(e, AgentEvent::Text { .. })), "{events:?}\n{}", String::from_utf8_lossy(&out.stderr));
+            events
+        };
+        let events = run(None, "Reply with only the word: hola");
+        let sid = events.iter().find_map(|e| if let AgentEvent::Session { session_id } = e { Some(session_id.clone()) } else { None }).expect("session");
+        let again = run(Some(&sid), "Which word did you just say? One word only");
+        assert!(!again.iter().any(|e| matches!(e, AgentEvent::Done { ok: false, .. })), "{again:?}");
+    }
+
     #[test]
     fn project_config_lists_existing_files_only() {
         let dir = std::env::temp_dir().join(format!("phobos-cfg-{}", std::process::id()));
