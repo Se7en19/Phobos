@@ -50,3 +50,7 @@ html, body { overflow: clip; }
 .sidebar.is-overlay { display: flex; position: fixed; inset-block: 0; inset-inline-start: 0; z-index: 30; }
 .sidebar-scrim { position: fixed; inset: 0; z-index: 29; background: rgba(11, 13, 17, 0.4); }
 .sidebar[hidden] { display: none; }
+
+.spinner { animation: spin 1s linear infinite; }
+@keyframes spin { to { rotate: 360deg; } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }

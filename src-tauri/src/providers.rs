@@ -45,7 +45,7 @@ pub fn parse_version(out: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-fn find_in_path(bin: &str) -> Option<PathBuf> {
+pub fn find_in_path(bin: &str) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     std::env::split_paths(&std::env::var_os("PATH")?)
         .map(|dir| dir.join(bin))

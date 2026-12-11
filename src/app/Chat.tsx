@@ -1,9 +1,11 @@
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "../ui/Icon";
 import { Mark } from "../ui/Mark";
 import { providerColor, isReady, type ProviderStatus } from "../ipc";
 import { timeAgo, tildePath, type Project } from "../state/projects";
+import type { ChatState, Msg } from "../state/chat";
 
-const SOON = "Sending tasks arrives in phase 3";
+const claudeOf = (providers: ProviderStatus[] | null) => providers?.find((p) => p.id === "claude");
 
 function NoProject({ recent, user, open, openRecent }: { recent: Project[]; user: string; open: () => void; openRecent: (p: Project) => void }) {
   return (
@@ -36,56 +38,152 @@ function NoProject({ recent, user, open, openRecent }: { recent: Project[]; user
   );
 }
 
-function Composer({ project, providers }: { project: Project; providers: ProviderStatus[] | null }) {
-  const ready = providers?.filter(isReady) ?? [];
-  const lead = ready.find((p) => p.id === "claude") ?? ready[0];
+type Agent = { chat: ChatState; send: (prompt: string, autoEdit: boolean) => void; stop: () => void; retry: (autoEdit: boolean) => void };
+
+const fmtSecs = (ms?: number) => (ms === undefined ? "" : `${(ms / 1000).toFixed(1)}s`);
+
+function Assistant({ m, onRetry }: { m: Extract<Msg, { role: "assistant" }>; onRetry: () => void }) {
+  const claude = providerColor("claude");
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <span className="provider-chip"><span className="dot-6" style={{ background: claude }} /><span>Claude Code</span></span>
+          {m.status === "streaming" && (
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--text-secondary)" }}>
+              <svg className="spinner" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <circle cx="8" cy="8" r="6" stroke="var(--border)" strokeWidth="1.5" />
+                <path d="M 8 2 A 6 6 0 0 1 14 8" stroke="var(--accent)" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+              {m.text ? "Streaming response" : "Thinking"}
+            </span>
+          )}
+        </div>
+        {m.durationMs !== undefined && <span className="tabular-nums" style={{ fontSize: 12, color: "var(--text-muted)" }}>{fmtSecs(m.durationMs)}</span>}
+      </div>
+      {m.tools.map((t, i) => (
+        <div key={i} className="font-mono" style={{ fontSize: 12, color: "var(--text-secondary)", display: "flex", gap: 8, minWidth: 0 }}>
+          <Icon name="terminal" />
+          <span style={{ color: "var(--text-primary)" }}>{t.name}</span>
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.summary}</span>
+        </div>
+      ))}
+      {m.text && <p style={{ margin: 0, fontSize: 14, lineHeight: "20px", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{m.text}</p>}
+      {m.status === "error" && (
+        <div className="banner banner-error" role="alert">
+          <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+            <span style={{ flexShrink: 0, marginTop: 2 }}><Icon name="alert-circle" /></span>
+            <div>
+              <div style={{ fontWeight: 500 }}>Turn failed</div>
+              <div style={{ fontSize: 12, marginTop: 2, overflowWrap: "anywhere" }}>{m.error}</div>
+            </div>
+          </div>
+          <button type="button" className="btn btn-primary" style={{ height: 28, padding: "0 10px", flexShrink: 0 }} onClick={onRetry}>Retry</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Conversation({ agent, autoEdit }: { agent: Agent; autoEdit: boolean }) {
+  const end = useRef<HTMLDivElement>(null);
+  const n = agent.chat.messages.length;
+  const lastLen = (agent.chat.messages[n - 1] as { text?: string } | undefined)?.text?.length;
+  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [n, lastLen]);
+  return (
+    <main className="scroll-area" style={{ padding: 24 }}>
+      <div className="chat-col" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+        {agent.chat.messages.map((m, i) =>
+          m.role === "user" ? (
+            <div key={i} style={{ display: "flex", justifyContent: "flex-end" }}>
+              <div className="card" style={{ maxWidth: 580, padding: "12px 16px", background: "var(--surface-high)", borderColor: "var(--border-strong)" }}>
+                <p style={{ margin: 0, fontSize: 14, lineHeight: "20px", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{m.text}</p>
+              </div>
+            </div>
+          ) : (
+            <Assistant key={i} m={m} onRetry={() => agent.retry(autoEdit)} />
+          ),
+        )}
+        <div ref={end} />
+      </div>
+    </main>
+  );
+}
+
+function Composer({ project, providers, agent, autoEdit, setAutoEdit }: { project: Project; providers: ProviderStatus[] | null; agent: Agent; autoEdit: boolean; setAutoEdit: (v: boolean) => void }) {
+  const [text, setText] = useState("");
+  const claude = claudeOf(providers);
+  const ready = !!claude && isReady(claude);
+  const streaming = !!agent.chat.turnId;
+  const canSend = ready && !streaming && text.trim().length > 0;
+  const status = streaming ? "Streaming response…"
+    : providers === null ? "Checking providers…"
+    : ready ? "Claude Code ready"
+    : "Claude Code is not available";
+
+  function submit() {
+    if (!canSend) return;
+    agent.send(text.trim(), autoEdit);
+    setText("");
+  }
+
   return (
     <section aria-label="Task composer" style={{ padding: "0 24px 24px", flexShrink: 0 }}>
       <div className="chat-col composer">
         <div className="composer-env">
           <span>Workspace <span className="font-mono" style={{ color: "var(--text-primary)", marginLeft: 6 }}>{project.name}</span></span>
-          <span className="tabular-nums" style={{ color: "var(--text-muted)" }}>
-            {providers ? `${ready.length} provider${ready.length === 1 ? "" : "s"} ready` : "Checking providers…"}
-          </span>
+          <span className="tabular-nums" style={{ color: "var(--text-secondary)" }} aria-live="polite">{status}</span>
         </div>
         <div className="composer-body">
           <label htmlFor="composer" className="sr-only">Ask anything or assign a task</label>
-          <textarea id="composer" rows={2} placeholder="Ask anything or assign a task…" />
+          <textarea id="composer" rows={2} placeholder="Ask anything or assign a task…" value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }} />
         </div>
         <div className="composer-bar">
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <button type="button" aria-label="Attach" className="btn btn-secondary btn-icon" disabled title={SOON}><Icon name="plus" /></button>
-            <button type="button" className="btn btn-secondary" disabled title={SOON}>Ask for approval</button>
-            {lead && (
-              <button type="button" className="btn btn-secondary" disabled title={SOON}>
-                <span className="dot-6" style={{ background: providerColor(lead.id) }} />
-                <span>{lead.name}</span>
-              </button>
-            )}
+            <button type="button" aria-label="Attach" className="btn btn-secondary btn-icon" disabled title="Attachments arrive in a later phase"><Icon name="plus" /></button>
+            <button type="button" className="btn btn-secondary" aria-pressed={autoEdit} disabled={streaming}
+              title={autoEdit ? "Claude edits files without asking" : "Claude cannot edit files until you allow it"}
+              onClick={() => setAutoEdit(!autoEdit)}>
+              {autoEdit ? "Auto-edit" : "Ask for approval"}
+            </button>
+            <button type="button" className="btn btn-secondary" disabled title="More providers arrive in phase 4">
+              <span className="dot-6" style={{ background: claude && ready ? providerColor("claude") : "var(--text-muted)" }} />
+              <span>Claude Code</span>
+            </button>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <button type="button" aria-label="Voice input" className="btn btn-ghost btn-icon" disabled title={SOON}><Icon name="mic" /></button>
-            <button type="button" aria-label="Send task" className="btn btn-primary btn-icon" style={{ borderRadius: 9999 }} disabled title={SOON}><Icon name="arrow-up" /></button>
-          </div>
+          {streaming ? (
+            <button type="button" className="btn btn-secondary" aria-label="Stop generation" onClick={agent.stop}>
+              <Icon name="square" size={14} /><span>Stop</span>
+            </button>
+          ) : (
+            <button type="button" aria-label="Send task" className="btn btn-primary btn-icon" style={{ borderRadius: 9999 }} disabled={!canSend} onClick={submit}>
+              <Icon name="arrow-up" />
+            </button>
+          )}
         </div>
       </div>
     </section>
   );
 }
 
-export function Chat(p: { project: Project | null; recent: Project[]; user: string; providers: ProviderStatus[] | null; open: () => void; openRecent: (p: Project) => void }) {
+export function Chat(p: { project: Project | null; recent: Project[]; user: string; providers: ProviderStatus[] | null; agent: Agent; open: () => void; openRecent: (p: Project) => void }) {
+  const [autoEdit, setAutoEdit] = useState(false);
   if (!p.project) return <NoProject recent={p.recent} user={p.user} open={p.open} openRecent={p.openRecent} />;
   return (
     <>
-      <main className="scroll-area" style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: 24 }}>
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 16 }}>
-          <div style={{ width: 48, height: 48, borderRadius: 12, background: "var(--surface)", border: "1px solid var(--border)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-            <Mark size={28} />
+      {p.agent.chat.messages.length > 0 ? <Conversation agent={p.agent} autoEdit={autoEdit} /> : (
+        <main className="scroll-area" style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: 24 }}>
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 16 }}>
+            <div style={{ width: 48, height: 48, borderRadius: 12, background: "var(--surface)", border: "1px solid var(--border)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <Mark size={28} />
+            </div>
+            <h1 style={{ margin: 0, fontSize: 28, fontWeight: 600, lineHeight: "36px", letterSpacing: "-0.02em" }}>What should we build?</h1>
           </div>
-          <h1 style={{ margin: 0, fontSize: 28, fontWeight: 600, lineHeight: "36px", letterSpacing: "-0.02em" }}>What should we build?</h1>
-        </div>
-      </main>
-      <Composer project={p.project} providers={p.providers} />
+        </main>
+      )}
+      <Composer project={p.project} providers={p.providers} agent={p.agent} autoEdit={autoEdit} setAutoEdit={setAutoEdit} />
     </>
   );
 }

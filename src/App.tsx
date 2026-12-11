@@ -3,6 +3,8 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { detectProviders, gitBranch, localUser, type ProviderStatus } from "./ipc";
 import { loadPrefs } from "./state/prefs";
 import { loadCurrent, loadRecent, openProject, tildePath, type Project } from "./state/projects";
+import { useAgent } from "./state/useAgent";
+import { emptyChat } from "./state/chat";
 import { Splash } from "./app/Splash";
 import { Sidebar, type NavTarget } from "./app/Sidebar";
 import { Chat } from "./app/Chat";
@@ -30,6 +32,8 @@ export default function App() {
   const [user, setUser] = useState("you");
   const [collapsed, setCollapsed] = useState(false);
   const [overlay, setOverlay] = useState(false);
+  const agents = useAgent();
+  const chat = (project && agents.chats[project.path]) || emptyChat;
 
   const rescan = useCallback(async () => {
     setProviders(null);
@@ -94,7 +98,11 @@ export default function App() {
         {placeholder ? <Placeholder title={placeholder[0]} phase={placeholder[1]} />
           : taskBoard ? <Placeholder title="Task board" phase="phase 7" />
           : mode === "editor" ? <Placeholder title="Editor mode" phase="phase 5" />
-          : <Chat project={project} recent={recent} user={user} providers={providers} open={pickFolder} openRecent={(p) => use(p.path)} />}
+          : <Chat project={project} recent={recent} user={user} providers={providers} open={pickFolder}
+            agent={{ chat,
+              send: (prompt, autoEdit) => project && agents.send(project.path, prompt, autoEdit, chat.sessionId),
+              stop: () => project && agents.stop(project.path),
+              retry: (autoEdit) => project && agents.retry(project.path, autoEdit) }} openRecent={(p) => use(p.path)} />}
       </div>
     </div>
   );
