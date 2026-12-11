@@ -1,0 +1,76 @@
+/* Unión entre las pantallas de Stitch: lo que el diseño muestra como pantallas separadas
+   (riel < 1180 px, select de Settings < 1180 px) aquí es una sola app responsiva. */
+html, body, #root { height: 100%; }
+html, body { overflow: clip; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.rail, .settings-topbar { display: none; }
+@media (max-width: 1180px) {
+  .sidebar, .settings-nav { display: none; }
+  .rail { display: flex; }
+  .settings-shell { flex-direction: column; }
+  .settings-topbar { display: flex; }
+}
+
+/* Menú Manage: popover nativo anclado a su botón (anchor positioning; respaldo por JS en Menu.tsx). */
+.menu-popover[popover] { margin: 0; inset: auto; position: fixed; }
+.menu-popover[popover]:not(:popover-open) { display: none; }
+@supports (position-area: block-end) {
+  .menu-popover[popover] {
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: flip-block;
+    margin-block-start: 6px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .menu-popover[popover] {
+    opacity: 0;
+    translate: 0 -4px;
+    transition: opacity, translate, display, overlay;
+    transition-duration: .15s;
+    transition-behavior: allow-discrete;
+  }
+  .menu-popover[popover]:popover-open {
+    opacity: 1;
+    translate: 0 0;
+    transition-duration: .1s;
+    @starting-style { opacity: 0; translate: 0 -4px; }
+  }
+}
+
+/* "Reduce motion" de Appearance: igual que prefers-reduced-motion. */
+:root[data-reduce-motion] *, :root[data-reduce-motion] *::before, :root[data-reduce-motion] *::after {
+  animation-duration: 0.01ms !important;
+  transition-duration: 0.01ms !important;
+}
+
+/* Barra lateral colapsada a mano (botón panel-left) en pantallas anchas. */
+.rail.is-forced { display: flex; }
+/* Riel < 1180 px: "Expand sidebar" abre la barra completa encima del contenido. */
+.sidebar.is-overlay { display: flex; position: fixed; inset-block: 0; inset-inline-start: 0; z-index: 30; }
+.sidebar-scrim { position: fixed; inset: 0; z-index: 29; background: rgba(11, 13, 17, 0.4); }
+.sidebar[hidden] { display: none; }
+
+.spinner { animation: spin 1s linear infinite; }
+@keyframes spin { to { rotate: 360deg; } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+
+/* Diálogo nativo con el aspecto .dialog de Stitch. */
+dialog.dialog { padding: 0; color: var(--text-primary); max-width: 640px; max-height: min(80vh, 720px); }
+dialog.dialog[open] { display: flex; flex-direction: column; }
+dialog.dialog .dialog-body { overflow: auto; min-height: 0; }
+dialog.dialog::backdrop { background: rgba(11, 13, 17, 0.72); }
+[data-theme="light"] dialog.dialog::backdrop { background: rgba(20, 24, 32, 0.36); }
+.trust-code { margin: 0; padding: 10px 12px; font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: var(--radius-control); background: var(--surface); border: 1px solid var(--border); color: var(--text-secondary); }
+
+/* Copiado de Stitch: settings_6 a settings_9 */
+.two-col { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; align-items: start; max-width: 1080px; }
+.skill-row, .plugin-row { padding: 14px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--border); cursor: default; }
+.skill-row:last-child, .plugin-row:last-child { border-bottom: 0; }
+.skill-row.is-selected, .plugin-row.is-selected { background: var(--surface-high); }
+.hooks-table, .mcp-table { width: 100%; border-collapse: collapse; text-align: left; }
+.hooks-table th, .mcp-table th { padding: 10px 14px; font-size: 12px; font-weight: 500; color: var(--text-muted); background: var(--surface); border-bottom: 1px solid var(--border); }
+.hooks-table td, .mcp-table td { padding: 12px 14px; border-bottom: 1px solid var(--border); font-size: 12px; }
+.hooks-table tr:last-child td, .mcp-table tr:last-child td { border-bottom: 0; }
+.hooks-table tr.is-selected { background: var(--surface-high); }
+@media (max-width: 1180px) { .two-col { grid-template-columns: minmax(0, 1fr); } }

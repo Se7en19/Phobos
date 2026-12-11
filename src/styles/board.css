@@ -1,0 +1,18 @@
+/* Copiado de Stitch: 7._task_board y task_board_empty_column_failed_task */
+.kanban-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.kanban-col { border-radius: var(--radius-panel); background: var(--surface); border: 1px solid var(--border); padding: 12px; display: flex; flex-direction: column; gap: 10px; min-height: 240px; }
+.task-card { border-radius: var(--radius-card); background: var(--surface-low); border: 1px solid var(--border); padding: 12px; display: flex; flex-direction: column; gap: 10px; overflow-wrap: anywhere; }
+.task-card:hover { border-color: var(--border-strong); }
+.task-card.is-running { border-color: var(--accent); }
+.task-card h3 { text-wrap: balance; }
+.task-card-failed { border-left: 3px solid var(--error); }
+
+/* Propio de Phobos */
+.task-log { font-size: 11px; color: var(--text-secondary); background: var(--bg); padding: 8px; border-radius: 6px; border: 1px solid var(--border); white-space: pre-wrap; max-height: 320px; overflow: auto; }
+.task-board-note { margin: 0; color: var(--text-secondary); font-size: 13px; }
+.task-form { display: grid; gap: 8px; min-width: min(480px, 80vw); }
+.task-form label { font-size: 13px; font-weight: 500; }
+.task-form textarea { width: 100%; resize: vertical; min-height: 88px; padding: 10px 12px; font: inherit; color: var(--text-primary); border: 1px solid var(--border-strong); border-radius: var(--radius-control); background: var(--surface); }
+
+/* Stitch 960: columnas de ancho fijo con scroll horizontal */
+@media (max-width: 1180px) { .kanban-grid { grid-template-columns: repeat(4, 268px); overflow-x: auto; padding-bottom: 8px; } }

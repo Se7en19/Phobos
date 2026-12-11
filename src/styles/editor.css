@@ -1,0 +1,48 @@
+/* Copiado de Stitch: 5a._editor_mode_code (activity bar, explorer, tabs, terminal, agent panel, statusbar) */
+.activity-bar { width: 48px; flex-shrink: 0; background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; align-items: center; padding: 8px 0; gap: 4px; }
+.activity-btn { width: 36px; height: 36px; border-radius: var(--radius-control); border: 1px solid transparent; background: transparent; color: var(--text-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.activity-btn:hover { color: var(--text-primary); background: var(--surface-low); }
+.activity-btn.is-active { color: var(--text-primary); background: var(--surface-high); border-color: var(--border); box-shadow: inset 2px 0 0 var(--accent); }
+.explorer-panel { width: 240px; flex-shrink: 0; background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+.editor-tabs { height: 36px; flex-shrink: 0; background: var(--surface); border-bottom: 1px solid var(--border); display: flex; align-items: center; }
+.editor-tab { height: 100%; display: inline-flex; align-items: center; background: var(--surface); color: var(--text-secondary); border-right: 1px solid var(--border); border-top: 2px solid transparent; flex: 0 0 auto; max-width: 240px; }
+.editor-tab:hover { background: var(--surface-low); color: var(--text-primary); }
+.editor-tab[aria-selected="true"] { background: var(--bg); color: var(--text-primary); border-top-color: var(--accent); }
+.editor-tab button { height: 100%; display: inline-flex; align-items: center; gap: 8px; min-width: 0; padding: 0 6px 0 14px; border: 0; background: transparent; color: inherit; font: 12px var(--font-mono); cursor: pointer; }
+.editor-tab button + button { padding: 0 10px 0 4px; color: var(--text-muted); }
+.editor-tab button + button:hover { color: var(--text-primary); }
+.terminal-panel { height: 208px; flex-shrink: 0; border-top: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; }
+.agent-panel { width: 340px; flex-shrink: 0; background: var(--surface); border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+.statusbar { height: 24px; flex-shrink: 0; padding: 0 12px; background: var(--surface); border-top: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); }
+
+/* Propio de Phobos */
+.editor-host { display: flex; flex: 1; min-height: 0; }
+.editor-host[hidden], .editor-code[hidden] { display: none; }
+.editor-workspace { display: flex; flex-direction: column; width: 100%; min-height: 0; min-width: 0; }
+.ide-body { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+.panel-head { height: 36px; padding: 0 12px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0; }
+.editor-main { display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column; background: var(--bg); }
+.editor-tree { flex: 1; min-height: 0; overflow: auto; padding: 8px; }
+.editor-tree-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.editor-tree-row { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary); text-align: start; font: 12px var(--font-mono); cursor: pointer; }
+.editor-tree-row svg, .editor-tab svg { flex-shrink: 0; color: var(--text-muted); }
+.editor-tree-row span, .editor-tab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-tree-row:hover { background: var(--surface-low); color: var(--text-primary); }
+.editor-tree-row[aria-expanded] { color: var(--text-primary); }
+.editor-tree-row[aria-current="true"] { background: var(--surface-high); color: var(--text-primary); }
+.editor-tree-message { margin: 8px; font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.editor-files { flex: 1; display: flex; min-width: 0; height: 100%; overflow-x: auto; }
+.editor-unsaved { flex: 0 0 6px; background: var(--accent); }
+.editor-code { flex: 1; min-width: 0; min-height: 0; }
+.editor-error { margin: 8px; }
+.editor-welcome { display: grid; place-content: center; justify-items: center; gap: 16px; flex: 1; min-height: 0; padding: 24px; text-align: center; }
+.editor-welcome h1 { margin: 0; font-size: 16px; font-weight: 500; color: var(--text-secondary); }
+.editor-terminal-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); font-size: 12px; }
+.terminal-screen { flex: 1; min-width: 0; min-height: 0; padding: 8px 12px; background: var(--bg); }
+.terminal-screen > .xterm { height: 100%; }
+.ide-body { position: relative; }
+/* Stitch 960: el panel del agente es un cajón sobre el editor */
+@media (max-width: 1180px) {
+  .explorer-panel { width: 180px; }
+  .agent-panel { position: absolute; inset-block: 0; inset-inline-end: 0; z-index: 5; box-shadow: var(--shadow-overlay, 0 8px 24px rgb(0 0 0 / 0.35)); }
+}

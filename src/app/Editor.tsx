@@ -1,0 +1,271 @@
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { listFiles, readDocument, saveDocument, type FileEntry } from "../ipc";
+import { markSaved, type Workspace } from "../state/editor";
+import type { ChatState } from "../state/chat";
+import { providerColor, providerNames, type ProviderId } from "../ipc";
+import { tildePath, type Project } from "../state/projects";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { Mark } from "../ui/Mark";
+import { toast } from "../ui/toast";
+import { Icon } from "../ui/Icon";
+import { CodeEditor } from "./CodeEditor";
+import "../styles/editor.css";
+
+const Terminal = lazy(() => import("./Terminal"));
+const basename = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
+type TreeProps = { project: string; active: string | null; refresh: number; open: (path: string) => void };
+
+function Folder({ entry, path, level, ...tree }: TreeProps & { entry: FileEntry; path: string; level: number }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <li>
+      <button type="button" className="editor-tree-row" style={{ paddingInlineStart: 8 + level * 12 }} aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Icon name={open ? "chevron-down" : "chevron-right"} size={14} /><span>{entry.name}</span>
+      </button>
+      {open && <Directory {...tree} directory={path} level={level + 1} />}
+    </li>
+  );
+}
+
+function Directory({ directory, level, ...tree }: TreeProps & { directory: string; level: number }) {
+  const [entries, setEntries] = useState<FileEntry[] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let current = true;
+    listFiles(tree.project, directory).then((result) => {
+      if (current) { setEntries(result); setError(""); }
+    }, (reason) => { if (current) setError(String(reason)); });
+    return () => { current = false; };
+  }, [tree.project, directory, tree.refresh]);
+  if (error) return <p className="editor-tree-message" role="alert">{error}</p>;
+  if (!entries) return <p className="editor-tree-message" role="status">Loading files…</p>;
+  if (entries.length === 0) return <p className="editor-tree-message">Empty folder</p>;
+  return (
+    <ul className="editor-tree-list">
+      {entries.map((entry) => {
+        const path = directory ? `${directory}/${entry.name}` : entry.name;
+        return entry.directory ? <Folder key={path} entry={entry} path={path} level={level} {...tree} /> : (
+          <li key={path}>
+            <button type="button" className="editor-tree-row" style={{ paddingInlineStart: 8 + level * 12 }} aria-current={tree.active === path || undefined} onClick={() => tree.open(path)}>
+              <Icon name="file-code" size={14} /><span>{entry.name}</span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+export type Panels = { explorer: boolean; terminal: boolean; agent: boolean };
+
+function FileChat({ chat, file, provider, ask, stop, close }: { chat: ChatState; file: string | null; provider: ProviderId; ask: (prompt: string) => void; stop: () => void; close: () => void }) {
+  const [draft, setDraft] = useState("");
+  const busy = !!chat.turnId;
+  const send = () => { if (draft.trim() && !busy) { ask(file ? `About ${file}:\n${draft.trim()}` : draft.trim()); setDraft(""); } };
+  return (
+    <aside aria-label="File agent assistant" className="agent-panel">
+      <div className="panel-head">
+        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+          <span className="dot-6" style={{ background: providerColor(provider) }} />
+          <span style={{ color: "var(--text-primary)" }}>{providerNames[provider]}</span>
+          <span style={{ fontSize: 12, color: "var(--text-muted)" }}>File chat</span>
+        </div>
+        <button type="button" aria-label="Collapse agent panel" className="btn btn-ghost btn-icon" style={{ width: 26, height: 26 }} onClick={close}><Icon name="x" size={14} /></button>
+      </div>
+      <div className="scroll-area" style={{ padding: 12, display: "flex", flexDirection: "column", gap: 12 }}>
+        {file && (
+          <div style={{ padding: "6px 10px", borderRadius: "var(--radius-control)", background: "var(--surface-low)", border: "1px solid var(--border)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <span className="font-mono" style={{ fontSize: 12, color: "var(--text-secondary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{file}</span>
+            <span style={{ fontSize: 11, color: "var(--text-muted)" }}>Attached</span>
+          </div>
+        )}
+        {chat.messages.slice(-8).map((m, i) => m.role === "user" ? (
+          <div key={i} style={{ padding: "10px 12px", borderRadius: "var(--radius-card)", background: "var(--surface-high)", border: "1px solid var(--border)", fontSize: 13, lineHeight: "18px", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{m.text.replace(/^About [^\n]*:\n/, "")}</div>
+        ) : (
+          <div key={i} style={{ fontSize: 13, lineHeight: "20px", color: m.status === "error" ? "var(--on-error-subtle)" : "var(--text-secondary)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+            {m.text || (m.status === "streaming" ? "Thinking…" : m.error)}
+          </div>
+        ))}
+      </div>
+      <form style={{ padding: 12, borderTop: "1px solid var(--border)" }} onSubmit={(e) => { e.preventDefault(); send(); }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 6px 6px 14px", borderRadius: "var(--radius-card)", background: "var(--surface-low)", border: "1px solid var(--border)" }}>
+          <input aria-label="Ask about this file" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={file ? `Ask about ${basename(file)}…` : "Ask about this project…"}
+            style={{ flex: 1, minWidth: 0, border: 0, background: "transparent", color: "var(--text-primary)", font: "inherit", fontSize: 13, outline: "none" }} />
+          {busy ? <button type="button" className="btn btn-secondary btn-icon" aria-label="Stop" onClick={stop}><Icon name="square" size={14} /></button>
+            : <button type="submit" className="btn btn-primary btn-icon" aria-label="Send" style={{ borderRadius: 9999 }} disabled={!draft.trim()}><Icon name="arrow-up" size={14} /></button>}
+        </div>
+      </form>
+    </aside>
+  );
+}
+
+function Welcome({ project, recent, user, openProject, openRecent, openFile, goChat }: {
+  project: Project | null; recent: Project[]; user: string; openProject: () => void; openRecent: (p: Project) => void; openFile?: () => void; goChat: () => void;
+}) {
+  const faded = { fontSize: 12, fontWeight: 500, color: "var(--text-muted)", margin: "0 0 4px" } as const;
+  return (
+    <div className="scroll-area" style={{ padding: "32px 40px", display: "flex", justifyContent: "center", alignItems: "flex-start", flex: 1, minHeight: 0 }}>
+      <div style={{ width: "100%", maxWidth: 820, display: "flex", flexDirection: "column", gap: 32 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+          <Mark size={36} />
+          <div>
+            <h1 style={{ margin: 0, fontSize: 24, lineHeight: "30px", fontWeight: 600, letterSpacing: "-0.02em" }}>Phobos Editor</h1>
+            <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>Lightweight code workspace with integrated multi-agent terminals</p>
+          </div>
+        </div>
+        <div className="settings-grid-2" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 32 }}>
+          <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <h2 style={faded}>Start</h2>
+            {openFile && <button type="button" className="welcome-row" style={{ justifyContent: "flex-start" }} onClick={openFile}><Icon name="file-code" /><span>Open file…</span></button>}
+            <button type="button" className="welcome-row" style={{ justifyContent: "flex-start" }} onClick={openProject}><Icon name="folder-open" /><span>Open folder…</span></button>
+          </section>
+          <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <h2 style={faded}>Recent</h2>
+            {recent.length === 0 ? <span style={{ fontSize: 13, color: "var(--text-muted)", padding: "0 10px" }}>No projects yet</span> : recent.slice(0, 5).map((p) => (
+              <button key={p.path} type="button" className="welcome-row" disabled={p.path === project?.path} onClick={() => openRecent(p)}>
+                <span style={{ fontWeight: 500 }}>{p.name}</span>
+                <span className="font-mono" style={{ fontSize: 12, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{tildePath(p.path, user)}</span>
+              </button>
+            ))}
+          </section>
+        </div>
+        <section className="settings-grid-2" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, paddingTop: 24, borderTop: "1px solid var(--border)" }}>
+          <div className="card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}><Icon name="file-code" /><h3 style={{ margin: 0, fontSize: 14, fontWeight: 500 }}>Editor window</h3></div>
+            <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>Open code editor, file explorer, and integrated agent terminal.</p>
+          </div>
+          <button type="button" className="card action-card" style={{ flexDirection: "column", gap: 6 }} onClick={goChat}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}><Icon name="bot" /><h3 style={{ margin: 0, fontSize: 14, fontWeight: 500 }}>Agents window</h3></div>
+            <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>Switch to multi-provider chat and parallel sub-agent orchestration.</p>
+          </button>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+export default function Editor({ project, workspace, update, openProject, recent, user, openRecent, goChat, panels, setPanels, chat, ask, stop, branch, status }: {
+  recent: Project[]; user: string; openRecent: (p: Project) => void; goChat: () => void;
+  project: Project | null;
+  workspace: Workspace;
+  update: (change: (workspace: Workspace) => Workspace) => void;
+  openProject: () => void;
+  panels: Panels;
+  setPanels: (change: (panels: Panels) => Panels) => void;
+  chat: ChatState;
+  ask: (prompt: string) => void;
+  stop: () => void;
+  branch: string | null;
+  status: string;
+}) {
+  const [refresh, setRefresh] = useState(0);
+  const terminal = panels.terminal;
+  const setTerminal = (open: boolean) => setPanels((p) => ({ ...p, terminal: open }));
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const request = useRef(0);
+  const writing = useRef(false);
+  const current = workspace.files.find((file) => file.path === workspace.active);
+
+  if (!project) return (
+    <div className="editor-workspace">
+      <div className="ide-body"><main className="editor-main"><Welcome project={null} recent={recent} user={user} openProject={openProject} openRecent={openRecent} goChat={goChat} /></main></div>
+      <footer className="statusbar"><span>no repository</span><span>{status}</span></footer>
+    </div>
+  );
+  const path = project.path;
+
+  async function openDocument(filePath: string) {
+    const id = ++request.current;
+    setError("");
+    if (workspace.files.some((file) => file.path === filePath)) {
+      update((s) => ({ ...s, active: filePath }));
+      return;
+    }
+    try {
+      const doc = await readDocument(path, filePath);
+      if (request.current !== id) return;
+      update((s) => ({ active: filePath, files: [...s.files, { ...doc, path: filePath, saved: doc.text }] }));
+    } catch (reason) { if (request.current === id) setError(String(reason)); }
+  }
+
+  async function save() {
+    if (!current || current.text === current.saved || writing.current) return;
+    writing.current = true;
+    setSaving(true);
+    setError("");
+    try {
+      const revision = await saveDocument(path, current.path, { text: current.text, revision: current.revision });
+      update((s) => markSaved(s, current.path, current.text, revision));
+      toast("Saved");
+    } catch (reason) { setError(String(reason)); }
+    finally { writing.current = false; setSaving(false); }
+  }
+
+  function closeDocument(filePath: string) {
+    const file = workspace.files.find((item) => item.path === filePath);
+    if (!file || (file.text !== file.saved && !window.confirm(`Discard unsaved changes to ${basename(filePath)}?`))) return;
+    update((s) => {
+      const files = s.files.filter((item) => item.path !== filePath);
+      return { files, active: s.active === filePath ? files.at(-1)?.path ?? null : s.active };
+    });
+  }
+
+  const lastProvider = chat.lastTurn?.provider ?? "claude";
+  return (
+    <div className="editor-workspace">
+      <div className="ide-body">
+        <aside aria-label="Activity bar" className="activity-bar">
+          <button type="button" aria-label="Explorer" aria-pressed={panels.explorer} className={`activity-btn${panels.explorer ? " is-active" : ""}`} onClick={() => setPanels((p) => ({ ...p, explorer: !p.explorer }))}><Icon name="folder" /></button>
+          <button type="button" aria-label="Terminal" aria-pressed={terminal} className={`activity-btn${terminal ? " is-active" : ""}`} onClick={() => setTerminal(!terminal)}><Icon name="terminal" /></button>
+          <button type="button" aria-label="Agents" aria-pressed={panels.agent} className={`activity-btn${panels.agent ? " is-active" : ""}`} onClick={() => setPanels((p) => ({ ...p, agent: !p.agent }))}><Icon name="bot" /></button>
+        </aside>
+        {panels.explorer && (
+          <aside className="explorer-panel" aria-label="File explorer">
+            <div className="panel-head">
+              <span style={{ fontSize: 12, fontWeight: 500, color: "var(--text-secondary)" }}>Explorer</span>
+              <div style={{ display: "flex", alignItems: "center", gap: 4, minWidth: 0 }}>
+                <span className="font-mono" style={{ fontSize: 11, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{project.name}</span>
+                <button type="button" className="btn btn-ghost btn-icon" style={{ width: 24, height: 24 }} aria-label="Refresh files" onClick={() => setRefresh((n) => n + 1)}><Icon name="refresh-cw" size={14} /></button>
+              </div>
+            </div>
+            <div className="editor-tree scroll-area" aria-label="Project files">
+              <Directory project={path} active={workspace.active} refresh={refresh} directory="" level={0} open={openDocument} />
+            </div>
+          </aside>
+        )}
+        <main className="editor-main">
+          <div className="editor-tabs">
+            <div role="tablist" aria-label="Open files" className="editor-files">
+              {!current && <div className="editor-tab" aria-selected="true"><button type="button" role="tab" aria-selected="true"><Icon name="file-code" size={14} /><span>Welcome</span></button></div>}
+              {workspace.files.map((file) => (
+                <div className="editor-tab" key={file.path} aria-selected={file.path === workspace.active}>
+                  <button type="button" role="tab" aria-selected={file.path === workspace.active} title={file.path} onClick={() => openDocument(file.path)}>
+                    <Icon name="file-code" size={14} /><span>{basename(file.path)}</span>
+                    {file.saved !== file.text && <span className="dot-6 editor-unsaved" aria-label="Unsaved changes" />}
+                  </button>
+                  <button type="button" aria-label={`Close ${basename(file.path)}`} disabled={saving} onClick={() => closeDocument(file.path)}><Icon name="x" size={12} /></button>
+                </div>
+              ))}
+            </div>
+            {current && current.text !== current.saved && <button type="button" className="btn btn-ghost" style={{ height: 26, margin: "0 8px", fontSize: 12 }} disabled={saving} onClick={save}>{saving ? "Saving…" : "Save ⌘S"}</button>}
+          </div>
+          {error && <div className="editor-error banner banner-error" role="alert">{error}</div>}
+          <CodeEditor workspace={workspace} project={path} save={save} change={(filePath, text) => update((s) => ({ ...s, files: s.files.map((file) => file.path === filePath ? { ...file, text } : file) }))} />
+          {!current && <Welcome project={project} recent={recent} user={user} openProject={openProject} openRecent={openRecent} goChat={goChat}
+            openFile={() => void openDialog({ title: "Open file", defaultPath: path }).then((f) => {
+              if (typeof f !== "string" || !f.startsWith(`${path}/`)) { if (typeof f === "string") setError("Pick a file inside the project."); return; }
+              void openDocument(f.slice(path.length + 1));
+            })} />}
+          {terminal && <Suspense fallback={<div className="terminal-panel" role="status">Loading terminal…</div>}><Terminal project={path} close={() => setTerminal(false)} /></Suspense>}
+        </main>
+        {panels.agent && <FileChat chat={chat} file={workspace.active} provider={lastProvider} ask={ask} stop={stop} close={() => setPanels((p) => ({ ...p, agent: false }))} />}
+      </div>
+      <footer className="statusbar">
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Icon name="git-branch" size={12} />{branch ?? "no repository"}</span>
+        <span>{status}</span>
+      </footer>
+    </div>
+  );
+}
