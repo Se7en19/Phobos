@@ -8,6 +8,7 @@ mod plugins;
 mod providers;
 mod terminal;
 
+use tauri::Manager;
 
 pub fn run() {
     tauri::Builder::default()
@@ -44,6 +45,11 @@ pub fn run() {
             terminal::terminal_resize,
             terminal::terminal_close
         ])
-        .run(tauri::generate_context!())
-        .expect("error al iniciar Phobos");
+        .build(tauri::generate_context!())
+        .expect("error al iniciar Phobos")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<agent::Turns>().shutdown();
+            }
+        });
 }

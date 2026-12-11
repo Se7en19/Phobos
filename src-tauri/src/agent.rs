@@ -149,6 +149,20 @@ pub struct Turns {
     providers: Mutex<HashMap<String, ProviderId>>,
 }
 
+impl Turns {
+    pub fn shutdown(&self) {
+        for turn in self.active.lock().unwrap().values_mut() {
+            match turn {
+                slot @ ActiveTurn::Starting => *slot = ActiveTurn::Stopped,
+                ActiveTurn::Running(child) => {
+                    let _ = child.lock().unwrap().kill();
+                }
+                ActiveTurn::Stopped => {}
+            }
+        }
+    }
+}
+
 enum ActiveTurn {
     Starting,
     Stopped,
@@ -263,7 +277,12 @@ pub async fn start_turn(
     trusted_fingerprint: Option<String>,
     skill: Option<String>,
     graph_after_turn: bool,
+    board_task: Option<bool>,
 ) -> Result<(), String> {
+    let board_task = board_task.unwrap_or(false);
+    if board_task && (provider != ProviderId::Codex || auto_edit || session_id.is_some()) {
+        return Err("Board tasks require a fresh Codex read-only session".into());
+    }
     {
         use std::collections::hash_map::Entry;
         let mut active = turns.active.lock().unwrap();
@@ -283,7 +302,7 @@ pub async fn start_turn(
             return Err("OpenCode chat requires a supported V2 release (2.5.1 or newer)".into());
         }
     }
-    let switching = turns.providers.lock().unwrap().get(&project_path).is_some_and(|last| *last != provider);
+    let switching = !board_task && turns.providers.lock().unwrap().get(&project_path).is_some_and(|last| *last != provider);
     if switching {
         let path = project_path.clone();
         let id = turn_id.clone();
@@ -312,7 +331,9 @@ pub async fn start_turn(
         (child, stdout, stderr)
     };
     drop(starting);
-    turns.providers.lock().unwrap().insert(project_path.clone(), provider);
+    if !board_task {
+        turns.providers.lock().unwrap().insert(project_path.clone(), provider);
+    }
 
     std::thread::spawn(move || {
         let err_buf = std::thread::spawn(move || {
@@ -335,7 +356,15 @@ pub async fn start_turn(
                 }
             }
         }
-        let status = child.lock().unwrap().wait();
+        // The stop command must still be able to kill a CLI after its stdout closes.
+        let status = loop {
+            match child.lock().unwrap().try_wait() {
+                Ok(Some(status)) => break Ok(status),
+                Err(error) => break Err(error),
+                Ok(None) => {}
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        };
         let stderr = err_buf.join().unwrap_or_default();
         app.state::<Turns>().active.lock().unwrap().remove(&turn_id);
         let elapsed = Some(started.elapsed().as_millis() as u64);
@@ -354,7 +383,7 @@ pub async fn start_turn(
             }
         };
         emit(&app, &turn_id, &result);
-        if graph_after_turn {
+        if graph_after_turn && !board_task {
             let _ = crate::graph::schedule(&app, &project_path);
         }
     });

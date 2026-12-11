@@ -22,7 +22,7 @@ export const localUser = () => invoke<string>("local_user");
 export const providerColor = (id: ProviderId) => `var(--provider-${id})`;
 export const isReady = (p: ProviderStatus) => !!p.binary && p.chat_supported && p.signed_in !== false;
 
-export const startTurn = (a: { turnId: string; projectPath: string; provider: ProviderId; prompt: string; sessionId?: string; model?: string; autoEdit: boolean; trustedFingerprint?: string; skill?: string; graphAfterTurn: boolean }) =>
+export const startTurn = (a: { turnId: string; projectPath: string; provider: ProviderId; prompt: string; sessionId?: string; model?: string; autoEdit: boolean; trustedFingerprint?: string; skill?: string; graphAfterTurn: boolean; boardTask?: boolean }) =>
   invoke<void>("start_turn", a);
 export const stopTurn = (turnId: string) => invoke<void>("stop_turn", { turnId });
 export type ConfigFile = { file: string; content: string };

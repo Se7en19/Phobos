@@ -1,0 +1,125 @@
+.task-board {
+  padding: 24px;
+}
+
+.task-board-header {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.task-board h1 {
+  margin: 0 0 4px;
+  font-size: 22px;
+}
+
+.task-board-header p, .task-board-note {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.task-form {
+  display: grid;
+  gap: 8px;
+  max-width: 640px;
+  margin-bottom: 24px;
+}
+
+.task-form label {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.task-form textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 64px;
+  padding: 10px 12px;
+  font: inherit;
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+
+.task-form .btn {
+  justify-self: start;
+}
+
+.task-lanes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.task-lane {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+.task-lane h2 {
+  display: flex;
+  justify-content: space-between;
+  margin: 0 0 12px;
+  font-size: 14px;
+}
+
+.task-lane h2 span {
+  color: var(--text-muted);
+}
+
+.task-card {
+  margin-top: 8px;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+
+.task-card h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.task-card details, .task-error {
+  font-size: 13px;
+}
+
+.task-card summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+
+.task-card details p, .task-output {
+  white-space: pre-wrap;
+}
+
+.task-output {
+  max-height: 360px;
+  overflow: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.task-error {
+  color: var(--error);
+}
+
+.task-card-actions:not(:empty) {
+  margin-top: 12px;
+}
+
+@media (max-width: 1120px) {
+  .task-lanes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 630px) {
+  .task-lanes { grid-template-columns: 1fr; }
+}

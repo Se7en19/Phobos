@@ -7,9 +7,11 @@ import { loadCurrent, loadTrusted, trustProject, loadRecent, openProject, tildeP
 import { useAgent } from "./state/useAgent";
 import { emptyChat } from "./state/chat";
 import { emptyWorkspace, type Workspace } from "./state/editor";
+import { loadTasks, saveTasks, settleTasks, taskChatKey } from "./state/tasks";
 import { Splash } from "./app/Splash";
 import { Sidebar, type NavTarget } from "./app/Sidebar";
 import { Chat } from "./app/Chat";
+import { TaskBoard } from "./app/TaskBoard";
 import { Placeholder } from "./app/Placeholder";
 import { Settings, NotBuilt } from "./app/Settings";
 import { Connections } from "./app/Connections";
@@ -31,6 +33,9 @@ export default function App() {
   const [editorOpened, setEditorOpened] = useState(false);
   const [workspaces, setWorkspaces] = useState<Record<string, Workspace>>({});
   const [taskBoard, setTaskBoard] = useState(false);
+  const [tasks, setTasks] = useState(loadTasks);
+  const lastSavedTasks = useRef(tasks);
+  const [taskStorageError, setTaskStorageError] = useState(false);
   const [project, setProject] = useState<Project | null>(loadCurrent);
   const [recent, setRecent] = useState<Project[]>(loadRecent);
   const [branch, setBranch] = useState<string | null>(null);
@@ -55,6 +60,7 @@ export default function App() {
   const agents = useAgent();
   const chat = (project && agents.chats[project.path]) || emptyChat;
   const projectPath = project?.path;
+  const projectTasks = tasks.filter((task) => task.project === projectPath);
   const activeProject = useRef(projectPath);
   activeProject.current = projectPath;
   const workspace = (projectPath && workspaces[projectPath]) || emptyWorkspace;
@@ -80,8 +86,20 @@ export default function App() {
 
   useEffect(() => { localUser().then(setUser); rescan(); }, [rescan]);
   useEffect(() => { setBranch(null); if (project) gitBranch(project.path).then(setBranch); }, [project]);
+  useEffect(() => { setTasks((current) => settleTasks(current, agents.chats)); }, [agents.chats]);
+  useEffect(() => {
+    if (tasks === lastSavedTasks.current) return;
+    try {
+      saveTasks(tasks);
+      lastSavedTasks.current = tasks;
+      setTaskStorageError(false);
+    } catch {
+      setTaskStorageError(true);
+    }
+  }, [tasks]);
+
   // La huella se relee al abrir el proyecto y al terminar cada turno (el agente pudo tocar la configuración).
-  const turnRunning = !!chat.turnId;
+  const turnRunning = !!chat.turnId || projectTasks.some((task) => task.status === "running");
   useEffect(() => {
     let active = true;
     setConfig(null);
@@ -126,6 +144,12 @@ export default function App() {
 
   const placeholder = PLACEHOLDERS[nav];
   const showingEditor = nav === "chat" && mode === "editor" && !taskBoard;
+  const onTrust = (reviewed: ProjectConfig) => {
+    if (project) {
+      setTrusted(trustProject(project.path, reviewed.fingerprint));
+      setConfig(reviewed);
+    }
+  };
   return (
     <>
       {nav === "settings" && (
@@ -170,11 +194,22 @@ export default function App() {
           </div>
         </header>
         {placeholder ? <Placeholder title={placeholder[0]} phase={placeholder[1]} />
-          : taskBoard ? <Placeholder title="Task board" phase="phase 7" />
+          : taskBoard && project ? <TaskBoard key={project.path} project={project.path} tasks={projectTasks} chats={agents.chats} providers={providers}
+            storageError={taskStorageError} reviewRequired={hasSharedConfig && trust !== "yes"} onTrust={onTrust}
+            add={(prompt) => {
+              const task = { id: crypto.randomUUID(), project: project.path, prompt, status: "queued" } as const;
+              setTasks((current) => [...current, task]);
+            }}
+            run={(task) => {
+              setTasks((current) => current.map((item) => item.id === task.id ? { ...item, status: "running", output: undefined, error: undefined } : item));
+              void agents.send(project.path, { provider: "codex", prompt: task.prompt }, false, storedFp, false, task.id);
+            }}
+            stop={(task) => agents.stop(taskChatKey(task.id))}
+            complete={(task) => setTasks((current) => current.map((item) => item.id === task.id && item.status === "review" ? { ...item, status: "done" } : item))} />
           : nav === "settings" || showingEditor ? null
           : <Chat key={project?.path} project={project} recent={recent} user={user} providers={providers} open={pickFolder}
             agent={{ chat, trust, hasSharedConfig, skills: skills.filter((skill) => skill.ready).map((skill) => skill.name),
-              onTrust: (reviewed) => { if (project) { setTrusted(trustProject(project.path, reviewed.fingerprint)); setConfig(reviewed); } },
+              onTrust,
               send: (request, autoEdit) => project && agents.send(project.path, request, autoEdit, storedFp),
               stop: () => project && agents.stop(project.path),
               retry: (autoEdit) => project && agents.retry(project.path, autoEdit, storedFp) }} openRecent={(p) => use(p.path)} />}
