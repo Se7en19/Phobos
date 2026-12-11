@@ -1,23 +1,33 @@
 //! Detección de los CLIs de agentes instalados en la máquina.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ProviderId {
+    Codex,
+    Claude,
+    Opencode,
+    Command,
+}
+
 #[derive(Serialize, Clone)]
 pub struct ProviderStatus {
-    pub id: &'static str,
+    pub id: ProviderId,
     pub name: &'static str,
     pub binary: Option<String>,
     pub version: Option<String>,
     /// None = no se puede saber (el CLI no deja un archivo de sesión conocido).
     pub signed_in: Option<bool>,
+    pub chat_supported: bool,
     pub check_ms: u64,
 }
 
 struct Provider {
-    id: &'static str,
+    id: ProviderId,
     name: &'static str,
     bins: &'static [&'static str],
     /// Archivo cuya existencia indica sesión iniciada, relativo a $HOME. Nunca se lee.
@@ -25,11 +35,33 @@ struct Provider {
 }
 
 const PROVIDERS: &[Provider] = &[
-    Provider { id: "codex", name: "Codex", bins: &["codex"], auth_file: Some(".codex/auth.json") },
-    Provider { id: "claude", name: "Claude Code", bins: &["claude"], auth_file: Some(".claude/.credentials.json") },
-    Provider { id: "opencode", name: "OpenCode", bins: &["opencode"], auth_file: Some(".local/share/opencode/auth.json") },
-    Provider { id: "command", name: "Command Code", bins: &["command-code", "commandcode"], auth_file: None },
+    Provider { id: ProviderId::Codex, name: "Codex", bins: &["codex"], auth_file: Some(".codex/auth.json") },
+    Provider { id: ProviderId::Claude, name: "Claude Code", bins: &["claude"], auth_file: Some(".claude/.credentials.json") },
+    Provider { id: ProviderId::Opencode, name: "OpenCode", bins: &["opencode"], auth_file: None },
+    Provider { id: ProviderId::Command, name: "Command Code", bins: &["command-code", "commandcode", "cmd"], auth_file: None },
 ];
+
+impl ProviderId {
+    fn info(self) -> &'static Provider {
+        PROVIDERS.iter().find(|p| p.id == self).unwrap()
+    }
+
+    pub fn name(self) -> &'static str {
+        self.info().name
+    }
+
+    pub fn binary(self) -> Option<PathBuf> {
+        self.info().bins.iter().find_map(|bin| find_in_path(bin))
+    }
+
+    pub fn chat_supported(self, version: Option<&str>) -> bool {
+        if self != Self::Opencode { return true; }
+        // Older V2 builds did not exclude every project config source with the disable flag.
+        let mut parts = version.unwrap_or_default().split('.').map(str::parse::<u32>);
+        matches!((parts.next(), parts.next(), parts.next()),
+            (Some(Ok(2)), Some(Ok(minor)), Some(Ok(patch))) if (minor, patch) >= (5, 1))
+    }
+}
 
 const VERSION_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -48,26 +80,32 @@ pub fn parse_version(out: &str) -> Option<String> {
 pub fn find_in_path(bin: &str) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     std::env::split_paths(&std::env::var_os("PATH")?)
-        .map(|dir| dir.join(bin))
+        .filter_map(|dir| std::path::absolute(dir.join(bin)).ok())
         .find(|p| p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
 }
 
 // ponytail: sin crate de timeout; el hilo queda colgado si el CLI nunca termina (se limpia al cerrar la app)
-fn run_version(bin: &Path) -> Option<String> {
+pub fn run_version(bin: &Path, cwd: Option<&Path>) -> Option<String> {
     let bin = bin.to_path_buf();
+    let cwd = cwd.map(Path::to_path_buf);
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let out = Command::new(bin).arg("--version").stdin(Stdio::null()).output();
+        let mut cmd = Command::new(bin);
+        if let Some(cwd) = cwd { cmd.current_dir(cwd); }
+        let out = cmd.arg("--version").stdin(Stdio::null()).output();
         let _ = tx.send(out);
     });
     let out = rx.recv_timeout(VERSION_TIMEOUT).ok()?.ok()?;
-    parse_version(&format!("{}\n{}", String::from_utf8_lossy(&out.stderr), String::from_utf8_lossy(&out.stdout)))
+    out.status.success().then(|| {
+        parse_version(&format!("{}\n{}", String::from_utf8_lossy(&out.stderr), String::from_utf8_lossy(&out.stdout)))
+    }).flatten()
 }
 
 fn check(p: &Provider) -> ProviderStatus {
     let t0 = Instant::now();
-    let binary = p.bins.iter().find_map(|b| find_in_path(b));
-    let version = binary.as_deref().and_then(run_version);
+    let binary = p.id.binary();
+    let version = binary.as_deref().and_then(|bin| run_version(bin, None));
+    let chat_supported = p.id.chat_supported(version.as_deref());
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let signed_in = binary.as_ref().and(p.auth_file).zip(home).map(|(f, h)| h.join(f).exists());
     ProviderStatus {
@@ -76,6 +114,7 @@ fn check(p: &Provider) -> ProviderStatus {
         binary: binary.map(|b| b.display().to_string()),
         version,
         signed_in,
+        chat_supported,
         check_ms: t0.elapsed().as_millis() as u64,
     }
 }

@@ -2,11 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "../ui/Icon";
 import { TrustDialog } from "./TrustDialog";
 import { Mark } from "../ui/Mark";
-import { providerColor, isReady, type ProviderStatus } from "../ipc";
+import { providerColor, providerNames, isReady, type ProjectConfig, type ProviderId, type ProviderStatus } from "../ipc";
 import { timeAgo, tildePath, type Project } from "../state/projects";
-import type { ChatState, Msg } from "../state/chat";
+import type { ChatState, Msg, TurnRequest } from "../state/chat";
 
-const claudeOf = (providers: ProviderStatus[] | null) => providers?.find((p) => p.id === "claude");
+const chatProviders: ProviderId[] = ["claude", "codex", "opencode", "command"];
 
 function NoProject({ recent, user, open, openRecent }: { recent: Project[]; user: string; open: () => void; openRecent: (p: Project) => void }) {
   return (
@@ -39,17 +39,16 @@ function NoProject({ recent, user, open, openRecent }: { recent: Project[]; user
   );
 }
 
-type Agent = { chat: ChatState; trust: "yes" | "no" | "changed"; onTrust: (fingerprint: string) => void; send: (prompt: string, autoEdit: boolean) => void; stop: () => void; retry: (autoEdit: boolean) => void };
+type Agent = { chat: ChatState; trust: "yes" | "no" | "changed"; hasSharedConfig: boolean; skills: string[]; onTrust: (config: ProjectConfig) => void; send: (request: TurnRequest, autoEdit: boolean) => void; stop: () => void; retry: (autoEdit: boolean) => void };
 
 const fmtSecs = (ms?: number) => (ms === undefined ? "" : `${(ms / 1000).toFixed(1)}s`);
 
-function Assistant({ m, onRetry }: { m: Extract<Msg, { role: "assistant" }>; onRetry: () => void }) {
-  const claude = providerColor("claude");
+function Assistant({ m, onRetry }: { m: Extract<Msg, { role: "assistant" }>; onRetry?: () => void }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span className="provider-chip"><span className="dot-6" style={{ background: claude }} /><span>Claude Code</span></span>
+          <span className="provider-chip"><span className="dot-6" style={{ background: providerColor(m.provider) }} /><span>{providerNames[m.provider]}</span></span>
           {m.status === "streaming" && (
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--text-secondary)" }}>
               <svg className="spinner" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -79,7 +78,7 @@ function Assistant({ m, onRetry }: { m: Extract<Msg, { role: "assistant" }>; onR
               <div style={{ fontSize: 12, marginTop: 2, overflowWrap: "anywhere" }}>{m.error}</div>
             </div>
           </div>
-          <button type="button" className="btn btn-primary" style={{ height: 28, padding: "0 10px", flexShrink: 0 }} onClick={onRetry}>Retry</button>
+          {onRetry && <button type="button" className="btn btn-primary" style={{ height: 28, padding: "0 10px", flexShrink: 0 }} onClick={onRetry}>Retry</button>}
         </div>
       )}
     </div>
@@ -102,7 +101,7 @@ function Conversation({ agent, autoEdit }: { agent: Agent; autoEdit: boolean }) 
               </div>
             </div>
           ) : (
-            <Assistant key={i} m={m} onRetry={() => agent.retry(autoEdit)} />
+            <Assistant key={i} m={m} onRetry={i === n - 1 ? () => agent.retry(autoEdit) : undefined} />
           ),
         )}
         <div ref={end} />
@@ -114,29 +113,42 @@ function Conversation({ agent, autoEdit }: { agent: Agent; autoEdit: boolean }) 
 function Composer({ project, providers, agent, autoEdit, setAutoEdit }: { project: Project; providers: ProviderStatus[] | null; agent: Agent; autoEdit: boolean; setAutoEdit: (v: boolean) => void }) {
   const [text, setText] = useState("");
   const [askTrust, setAskTrust] = useState(false);
-  const claude = claudeOf(providers);
-  const ready = !!claude && isReady(claude);
+  const [selected, setSelected] = useState<ProviderId>();
+  const [models, setModels] = useState<Partial<Record<ProviderId, string>>>({});
+  const [planPath, setPlanPath] = useState("");
+  const [skill, setSkill] = useState("");
+  const last = agent.chat.lastTurn;
+  const provider = selected ?? last?.provider ?? chatProviders.find((id) => providers?.some((p) => p.id === id && isReady(p))) ?? "claude";
+  const info = providers?.find((p) => p.id === provider);
+  const ready = !!info && isReady(info);
+  const model = models[provider] ?? (last?.provider === provider ? last.model : undefined) ?? "";
+  const claude = provider === "claude";
+  const handoff = !!last && last.provider !== provider;
   const streaming = !!agent.chat.turnId;
   const canSend = ready && !streaming && text.trim().length > 0;
   const status = streaming ? "Streaming response…"
     : providers === null ? "Checking providers…"
-    : ready ? "Claude Code ready"
-    : "Claude Code is not available";
+    : info?.binary && !info.chat_supported ? "Chat requires OpenCode 2.5.1 or a newer 2.x release"
+    : ready ? `${providerNames[provider]} ready`
+    : `${providerNames[provider]} is not available`;
 
   function submit() {
     if (!canSend) return;
-    agent.send(text.trim(), autoEdit && agent.trust === "yes");
+    agent.send({ provider, prompt: text.trim(), model: model.trim() || undefined, planPath: handoff ? planPath.trim() || undefined : undefined, skill: agent.trust === "yes" && agent.skills.includes(skill) ? skill : undefined },
+      claude && autoEdit && agent.trust === "yes");
     setText("");
+    setPlanPath("");
+    setSkill("");
   }
 
   return (
     <section aria-label="Task composer" style={{ padding: "0 24px 24px", flexShrink: 0 }}>
-      {agent.trust !== "yes" && (
+      {(claude || agent.hasSharedConfig) && agent.trust !== "yes" && (
         <div className="chat-col banner" role="status" style={{ marginBottom: 12 }}>
           <div style={{ fontSize: 13 }}>
-            <div style={{ fontWeight: 500 }}>{agent.trust === "changed" ? "Project settings changed since you trusted them" : "Project settings are ignored"}</div>
+            <div style={{ fontWeight: 500 }}>{agent.trust === "changed" ? "Project settings changed since you trusted them" : "Review project settings"}</div>
             <div style={{ fontSize: 12, marginTop: 2, color: "var(--text-secondary)" }}>
-              Claude runs with your user settings only. A repo can ship hooks and permissions that run commands; trust this one to load them.
+              Review the project configuration before enabling it.
             </div>
           </div>
           <button type="button" className="btn btn-secondary" style={{ height: 28, padding: "0 10px", flexShrink: 0 }} onClick={() => setAskTrust(true)}>Trust project</button>
@@ -149,6 +161,13 @@ function Composer({ project, providers, agent, autoEdit, setAutoEdit }: { projec
           <span className="tabular-nums" style={{ color: "var(--text-secondary)" }} aria-live="polite">{status}</span>
         </div>
         <div className="composer-body">
+          {handoff && (
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginBottom: 8, fontSize: 12, color: "var(--text-secondary)" }}>
+              <span>Recent messages will be sent to {providerNames[provider]}.</span>
+              <input className="btn btn-secondary" type="text" aria-label="Optional project plan path" placeholder="docs/plans/… (optional)"
+                value={planPath} maxLength={1024} onChange={(e) => setPlanPath(e.target.value)} />
+            </div>
+          )}
           <label htmlFor="composer" className="sr-only">Ask anything or assign a task</label>
           <textarea id="composer" rows={2} placeholder="Ask anything or assign a task…" value={text}
             onChange={(e) => setText(e.target.value)}
@@ -157,15 +176,25 @@ function Composer({ project, providers, agent, autoEdit, setAutoEdit }: { projec
         <div className="composer-bar">
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <button type="button" aria-label="Attach" className="btn btn-secondary btn-icon" disabled title="Attachments arrive in a later phase"><Icon name="plus" /></button>
-            <button type="button" className="btn btn-secondary" aria-pressed={autoEdit && agent.trust === "yes"} disabled={streaming || agent.trust !== "yes"}
+            {claude ? <button type="button" className="btn btn-secondary" aria-pressed={autoEdit && agent.trust === "yes"} disabled={streaming || agent.trust !== "yes"}
               title={agent.trust !== "yes" ? "Trust the project to allow Auto-edit" : autoEdit ? "Claude edits files without asking" : "Claude asks before editing; in this mode it can only read until a prompt is supported"}
               onClick={() => setAutoEdit(!autoEdit)}>
               {autoEdit && agent.trust === "yes" ? "Auto-edit" : "Ask for approval"}
-            </button>
-            <button type="button" className="btn btn-secondary" disabled title="More providers arrive in phase 4">
-              <span className="dot-6" style={{ background: claude && ready ? providerColor("claude") : "var(--text-muted)" }} />
-              <span>Claude Code</span>
-            </button>
+            </button> : <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{provider === "codex" ? "Read-only sandbox" : "Plan mode"}</span>}
+            <select aria-label="Agent provider" className="btn btn-secondary" value={provider} disabled={streaming}
+              onChange={(e) => setSelected(e.target.value as ProviderId)}>
+              {chatProviders.map((id) => (
+                <option key={id} value={id}>{providerNames[id]}{providers && !providers.some((p) => p.id === id && isReady(p)) ? " (unavailable)" : ""}</option>
+              ))}
+            </select>
+            <input className="btn btn-secondary" type="text" aria-label="Model override" placeholder="Default model" value={model} maxLength={200} disabled={streaming}
+              style={{ width: 138 }} onChange={(e) => setModels((current) => ({ ...current, [provider]: e.target.value }))} />
+            {agent.trust === "yes" && agent.skills.length > 0 && (
+              <select aria-label="Skill for this turn" className="btn btn-secondary" value={agent.skills.includes(skill) ? skill : ""} disabled={streaming} onChange={(e) => setSkill(e.target.value)}>
+                <option value="">No skill</option>
+                {agent.skills.map((name) => <option key={name} value={name}>{name}</option>)}
+              </select>
+            )}
           </div>
           {streaming ? (
             <button type="button" className="btn btn-secondary" aria-label="Stop generation" onClick={agent.stop}>

@@ -3,6 +3,7 @@ export type Project = { name: string; path: string; openedAt: number };
 
 const RECENT = "phobos.projects";
 const CURRENT = "phobos.current";
+const GRAPH = "phobos.graph.auto";
 
 export function addRecent(list: Project[], p: Project, max = 8): Project[] {
   return [p, ...list.filter((x) => x.path !== p.path)].slice(0, max);
@@ -14,6 +15,12 @@ function read<T>(key: string, fallback: T): T {
 
 export const loadRecent = () => read<Project[]>(RECENT, []);
 export const loadCurrent = () => read<Project | null>(CURRENT, null);
+
+export const graphAfterTurn = (path: string) => read<Record<string, boolean>>(GRAPH, {})[path] === true;
+export function setGraphAfterTurn(path: string, enabled: boolean) {
+  const previous = read<Record<string, boolean>>(GRAPH, {});
+  localStorage.setItem(GRAPH, JSON.stringify({ ...previous, [path]: enabled }));
+}
 
 export function openProject(path: string): { current: Project; recent: Project[] } {
   const current = { name: path.split("/").filter(Boolean).pop() ?? path, path, openedAt: Date.now() };

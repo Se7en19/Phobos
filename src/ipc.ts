@@ -7,19 +7,59 @@ export type ProviderStatus = {
   binary: string | null;
   version: string | null;
   signed_in: boolean | null;
+  chat_supported: boolean;
   check_ms: number;
+};
+export type ProviderId = ProviderStatus["id"];
+export const providerNames: Record<ProviderId, string> = {
+  claude: "Claude Code", codex: "Codex", opencode: "OpenCode", command: "Command Code",
 };
 
 export const detectProviders = () => invoke<ProviderStatus[]>("detect_providers");
 export const gitBranch = (path: string) => invoke<string | null>("git_branch", { path });
 export const localUser = () => invoke<string>("local_user");
 
-export const providerColor = (id: ProviderStatus["id"]) => `var(--provider-${id})`;
-export const isReady = (p: ProviderStatus) => !!p.binary && p.signed_in !== false;
+export const providerColor = (id: ProviderId) => `var(--provider-${id})`;
+export const isReady = (p: ProviderStatus) => !!p.binary && p.chat_supported && p.signed_in !== false;
 
-export const startTurn = (a: { turnId: string; projectPath: string; prompt: string; sessionId?: string; autoEdit: boolean; trustedFingerprint?: string }) =>
+export const startTurn = (a: { turnId: string; projectPath: string; provider: ProviderId; prompt: string; sessionId?: string; model?: string; autoEdit: boolean; trustedFingerprint?: string; skill?: string; graphAfterTurn: boolean }) =>
   invoke<void>("start_turn", a);
 export const stopTurn = (turnId: string) => invoke<void>("stop_turn", { turnId });
 export type ConfigFile = { file: string; content: string };
 export type ProjectConfig = { files: ConfigFile[]; fingerprint: string; problem: string | null };
 export const projectConfig = (path: string) => invoke<ProjectConfig>("project_config", { path });
+
+export type FileEntry = { name: string; directory: boolean };
+export type DiskDocument = { text: string; revision: string };
+export const listFiles = (project: string, directory: string) => invoke<FileEntry[]>("editor_list", { project, directory });
+export const readDocument = (project: string, path: string) => invoke<DiskDocument>("editor_read", { project, path });
+export const sharedRulesPath = ".phobos/rules.md";
+export const openRules = (project: string) => invoke<DiskDocument>("editor_open_rules", { project });
+export const readClaudeRules = () => invoke<string>("editor_claude_rules");
+export const sharedSkillsPath = ".phobos/skills";
+export const openSkill = (project: string, name: string) => invoke<DiskDocument>("editor_open_skill", { project, name });
+export const readSkill = (file: string) => invoke<[string, string]>("editor_read_skill", { file });
+export const sharedMcpPath = ".phobos/mcp.json";
+export const openMcp = (project: string) => invoke<DiskDocument>("editor_open_mcp", { project });
+export const readClaudeMcp = (project: string, file: string) => invoke<string>("editor_read_claude_mcp", { project, file });
+export const sharedHooksPath = ".phobos/hooks.json";
+export const openHooks = (project: string) => invoke<DiskDocument>("editor_open_hooks", { project });
+export const readClaudeHooks = () => invoke<string>("editor_claude_hooks");
+export const exportRules = (project: string, filename: "AGENTS.md" | "CLAUDE.md", revision: string) =>
+  invoke<void>("editor_export_rules", { project, filename, revision });
+export const saveDocument = (project: string, path: string, body: DiskDocument) => invoke<string>("editor_save", { project, path, ...body });
+
+export const startTerminal = (project: string, cols: number, rows: number) => invoke<number>("terminal_start", { project, cols, rows });
+export const readTerminal = (id: number) => invoke<ArrayBuffer>("terminal_read", { id });
+export const writeTerminal = (id: number, data: string) => invoke<void>("terminal_write", { id, data });
+export const resizeTerminal = (id: number, cols: number, rows: number) => invoke<void>("terminal_resize", { id, cols, rows });
+export const closeTerminal = (id: number) => invoke<void>("terminal_close", { id });
+
+export type GraphStatus = {
+  available: boolean;
+  running: boolean;
+  error: string | null;
+  snapshot: { nodes: number; edges: number; updated_at: number; hubs: { label: string; file: string; connections: number }[] } | null;
+};
+export const graphStatus = (project: string) => invoke<GraphStatus>("graph_status", { project });
+export const refreshGraph = (project: string) => invoke<void>("graph_refresh", { project });

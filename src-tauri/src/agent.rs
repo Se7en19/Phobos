@@ -1,4 +1,5 @@
-//! Ejecuta Claude Code sin interfaz y normaliza su stream-json a eventos de Phobos.
+//! Ejecuta los CLIs sin interfaz y normaliza su salida a eventos de Phobos.
+use crate::{hooks, mcp, providers::ProviderId};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -34,8 +35,12 @@ fn tool_summary(input: &Value) -> String {
 }
 
 /// Una línea del stream de `claude -p --output-format stream-json` → 0..n eventos.
-pub fn normalize(line: &str) -> Vec<AgentEvent> {
-    let Ok(v) = serde_json::from_str::<Value>(line) else { return vec![] };
+#[cfg(test)]
+fn normalize(line: &str) -> Vec<AgentEvent> {
+    normalize_provider(ProviderId::Claude, line)
+}
+
+fn normalize_claude(v: &Value) -> Vec<AgentEvent> {
     match v["type"].as_str() {
         Some("system") if v["subtype"] == "init" => v["session_id"]
             .as_str()
@@ -74,8 +79,95 @@ pub fn normalize(line: &str) -> Vec<AgentEvent> {
     }
 }
 
+fn session(id: &Value) -> Vec<AgentEvent> {
+    id.as_str().map(|s| AgentEvent::Session { session_id: s.into() }).into_iter().collect()
+}
+
+fn response(value: &Value) -> Vec<AgentEvent> {
+    value.as_str().filter(|s| !s.is_empty()).map(|s| AgentEvent::Text { text: s.into() }).into_iter().collect()
+}
+
+fn normalize_provider(provider: ProviderId, line: &str) -> Vec<AgentEvent> {
+    let Ok(v) = serde_json::from_str::<Value>(line) else { return vec![] };
+    match provider {
+        ProviderId::Claude => normalize_claude(&v),
+        ProviderId::Codex => match v["type"].as_str() {
+            Some("thread.started") => session(&v["thread_id"]),
+            Some("item.completed") if v["item"]["type"] == "agent_message" => response(&v["item"]["text"]),
+            Some("item.started") if v["item"]["type"] == "command_execution" => vec![AgentEvent::Tool {
+                name: "Shell".into(), summary: tool_summary(&v["item"]),
+            }],
+            Some("item.started") if v["item"]["type"] == "mcp_tool_call" => vec![AgentEvent::Tool {
+                name: v["item"]["tool"].as_str().unwrap_or("MCP").into(),
+                summary: tool_summary(&v["item"]["arguments"]),
+            }],
+            Some("turn.completed") => vec![AgentEvent::Done { ok: true, error: None, cost_usd: None, duration_ms: None }],
+            Some("turn.failed") => vec![AgentEvent::Done {
+                ok: false, error: Some(v["error"]["message"].as_str().unwrap_or("Codex turn failed").into()),
+                cost_usd: None, duration_ms: None,
+            }],
+            _ => vec![],
+        },
+        ProviderId::Command => match v["type"].as_str() {
+            Some("event") if v["event"]["type"] == "tool_running" => vec![AgentEvent::Tool {
+                name: v["event"]["toolName"].as_str().unwrap_or("tool").into(),
+                summary: tool_summary(&v["event"]),
+            }],
+            Some("result") => {
+                let ok = v["subtype"] == "success";
+                let mut events = session(&v["sessionId"]);
+                events.extend(response(&v["finalText"]));
+                events.push(AgentEvent::Done {
+                    ok,
+                    error: (!ok).then(|| v["error"].as_str().unwrap_or("Command Code turn failed").into()),
+                    cost_usd: None,
+                    duration_ms: v["durationMs"].as_u64(),
+                });
+                events
+            }
+            _ => vec![],
+        },
+        ProviderId::Opencode => match v["type"].as_str() {
+            Some("step_start") => session(&v["sessionID"]),
+            Some("text") => response(&v["part"]["text"]),
+            Some("tool_use") => vec![AgentEvent::Tool {
+                name: v["part"]["tool"].as_str().unwrap_or("tool").into(),
+                summary: tool_summary(&v["part"]["state"]["input"]),
+            }],
+            Some("error") => vec![AgentEvent::Done {
+                ok: false, error: Some(v["error"]["message"].as_str().unwrap_or("OpenCode turn failed").into()),
+                cost_usd: None, duration_ms: None,
+            }],
+            _ => vec![],
+        },
+    }
+}
+
 #[derive(Default)]
-pub struct Turns(Mutex<HashMap<String, Arc<Mutex<Child>>>>);
+pub struct Turns {
+    active: Mutex<HashMap<String, ActiveTurn>>,
+    providers: Mutex<HashMap<String, ProviderId>>,
+}
+
+enum ActiveTurn {
+    Starting,
+    Stopped,
+    Running(Arc<Mutex<Child>>),
+}
+
+struct StartingTurn<'a> {
+    turns: &'a Turns,
+    id: &'a str,
+}
+
+impl Drop for StartingTurn<'_> {
+    fn drop(&mut self) {
+        let mut active = self.turns.active.lock().unwrap();
+        if matches!(active.get(self.id), Some(ActiveTurn::Starting | ActiveTurn::Stopped)) {
+            active.remove(self.id);
+        }
+    }
+}
 
 fn emit(app: &AppHandle, turn_id: &str, event: &AgentEvent) {
     let _ = app.emit("agent-event", Envelope { turn_id, event });
@@ -94,7 +186,6 @@ fn build_command(bin: std::path::PathBuf, project_path: &str, prompt: &str, sess
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // Proyecto sin confiar: se ignoran sus settings.json (hooks, permisos y MCP los puede traer un repo ajeno).
     // Proyecto sin confiar: se ignoran sus settings.json y su .mcp.json (hooks, permisos y servidores
     // que puede traer un repo ajeno), y no se deja que el agente los plante para cuando se confíe.
     // ponytail: --strict-mcp-config también apaga tus MCP de usuario aquí; pasar --mcp-config con ellos si se extrañan
@@ -108,29 +199,118 @@ fn build_command(bin: std::path::PathBuf, project_path: &str, prompt: &str, sess
     cmd
 }
 
+fn build_provider_command(
+    provider: ProviderId, bin: std::path::PathBuf, project_path: &str, prompt: &str,
+    session_id: Option<&str>, model: Option<&str>, auto_edit: bool, approved: Option<&ProjectConfig>,
+) -> Result<Command, String> {
+    if session_id.is_some_and(|s| {
+        !s.starts_with(|c: char| c.is_ascii_alphanumeric())
+            || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    }) {
+        return Err("Invalid agent session ID".into());
+    }
+    let mut cmd = Command::new(&bin);
+    match provider {
+        ProviderId::Claude => {
+            cmd = build_command(bin, project_path, prompt, session_id, auto_edit, approved.is_some());
+            if let Some(config) = approved {
+                mcp::configure(&mut cmd, provider, project_path, &config.mcp_servers()?);
+                if let Some(text) = config.content(hooks::PATH) {
+                    cmd.arg(format!("--settings={}", hooks::parse(text)?));
+                }
+            }
+            if let Some(model) = model { cmd.arg(format!("--model={model}")); }
+        }
+        ProviderId::Codex => {
+            cmd.args(["exec", "--config", "approval_policy=\"never\"", "--json", "--sandbox", "read-only", "--skip-git-repo-check"]);
+            if let Some(config) = approved {
+                mcp::configure(&mut cmd, provider, project_path, &config.mcp_servers()?);
+            }
+            if let Some(model) = model { cmd.arg(format!("--model={model}")); }
+            if let Some(id) = session_id { cmd.args(["resume", id]); }
+            cmd.args(["--", prompt]);
+        }
+        ProviderId::Command => {
+            cmd.args(["--output-format", "json", "--permission-mode", "plan", "--safe-mode", "--skip-onboarding", "--no-auto-update"]);
+            if let Some(model) = model { cmd.arg(format!("--model={model}")); }
+            if let Some(id) = session_id { cmd.args(["--resume", id]); }
+            cmd.arg(format!("--print={prompt}"));
+        }
+        ProviderId::Opencode => {
+            cmd.args(["run", "--standalone", "--format", "json", "--agent", "plan"])
+                .env("OPENCODE_DISABLE_PROJECT_CONFIG", "1");
+            if let Some(model) = model { cmd.arg(format!("--model={model}")); }
+            if let Some(id) = session_id { cmd.args(["--session", id]); }
+            cmd.args(["--", prompt]);
+        }
+    }
+    cmd.current_dir(project_path).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    Ok(cmd)
+}
+
 #[tauri::command]
 pub async fn start_turn(
     app: AppHandle,
     turns: State<'_, Turns>,
     turn_id: String,
     project_path: String,
+    provider: ProviderId,
     prompt: String,
     session_id: Option<String>,
+    model: Option<String>,
     auto_edit: bool,
     trusted_fingerprint: Option<String>,
+    skill: Option<String>,
+    graph_after_turn: bool,
 ) -> Result<(), String> {
-    let current = {
-        let p = project_path.clone();
-        tauri::async_runtime::spawn_blocking(move || read_config(&p).fingerprint).await.unwrap_or_default()
+    {
+        use std::collections::hash_map::Entry;
+        let mut active = turns.active.lock().unwrap();
+        let Entry::Vacant(entry) = active.entry(turn_id.clone()) else { return Err("Turn already started".into()); };
+        entry.insert(ActiveTurn::Starting);
+    }
+    let starting = StartingTurn { turns: &turns, id: &turn_id };
+    let name = provider.name();
+    let bin = provider.binary().ok_or_else(|| format!("{name} is not installed"))?;
+    if provider == ProviderId::Opencode {
+        let binary = bin.clone();
+        let path = std::path::PathBuf::from(&project_path);
+        // Shims such as mise can select another CLI version in the project directory.
+        let version = tauri::async_runtime::spawn_blocking(move || crate::providers::run_version(&binary, Some(&path)))
+            .await.unwrap_or_default();
+        if !provider.chat_supported(version.as_deref()) {
+            return Err("OpenCode chat requires a supported V2 release (2.5.1 or newer)".into());
+        }
+    }
+    let switching = turns.providers.lock().unwrap().get(&project_path).is_some_and(|last| *last != provider);
+    if switching {
+        let path = project_path.clone();
+        let id = turn_id.clone();
+        let checkpoint = tauri::async_runtime::spawn_blocking(move || crate::checkpoint::save(&path, &id))
+            .await.map_err(|e| format!("Could not save the Git checkpoint: {e}"))?
+            .map_err(|e| format!("Could not save the Git checkpoint: {e}"))?;
+        if let Some(reference) = checkpoint {
+            emit(&app, &turn_id, &AgentEvent::Tool { name: "Git checkpoint".into(), summary: reference });
+        }
+    }
+    let path = project_path.clone();
+    let config = tauri::async_runtime::spawn_blocking(move || read_config(&path))
+        .await.unwrap_or_else(|_| blocked(vec![], "Could not read the project configuration".into()));
+    let trusted = config.is_trusted(trusted_fingerprint.as_deref());
+    let prompt = apply_shared_rules(apply_skill(prompt, &config, trusted, skill.as_deref())?, &config, trusted);
+    let mut cmd = build_provider_command(provider, bin, &project_path, &prompt, session_id.as_deref(), model.as_deref(), auto_edit, trusted.then_some(&config))?;
+    let (child, stdout, mut stderr) = {
+        let mut active = turns.active.lock().unwrap();
+        let Some(slot @ ActiveTurn::Starting) = active.get_mut(&turn_id) else { return Err("Turn stopped".into()); };
+        let mut child = cmd.spawn().map_err(|e| format!("Could not start {name}: {e}"))?;
+        let stdout = child.stdout.take().ok_or("no stdout")?;
+        let stderr = child.stderr.take().ok_or("no stderr")?;
+        let child = Arc::new(Mutex::new(child));
+        *slot = ActiveTurn::Running(child.clone());
+        (child, stdout, stderr)
     };
-    let trusted = !current.is_empty() && trusted_fingerprint.is_some_and(|f| f == current);
-    let bin = crate::providers::find_in_path("claude").ok_or("Claude Code is not installed")?;
-    let mut cmd = build_command(bin, &project_path, &prompt, session_id.as_deref(), auto_edit, trusted);
-    let mut child = cmd.spawn().map_err(|e| format!("Could not start Claude Code: {e}"))?;
-    let stdout = child.stdout.take().ok_or("no stdout")?;
-    let mut stderr = child.stderr.take().ok_or("no stderr")?;
-    let child = Arc::new(Mutex::new(child));
-    turns.0.lock().unwrap().insert(turn_id.clone(), child.clone());
+    drop(starting);
+    turns.providers.lock().unwrap().insert(project_path.clone(), provider);
 
     std::thread::spawn(move || {
         let err_buf = std::thread::spawn(move || {
@@ -138,22 +318,43 @@ pub async fn start_turn(
             let _ = stderr.read_to_string(&mut s);
             s
         });
-        let mut finished = false;
+        let started = std::time::Instant::now();
+        let mut result = None;
+        let mut has_session = false;
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            for ev in normalize(&line) {
-                finished |= matches!(ev, AgentEvent::Done { .. });
-                emit(&app, &turn_id, &ev);
+            for ev in normalize_provider(provider, &line) {
+                match ev {
+                    AgentEvent::Done { .. } => result = Some(ev),
+                    AgentEvent::Session { .. } if has_session => {},
+                    _ => {
+                        has_session |= matches!(ev, AgentEvent::Session { .. });
+                        emit(&app, &turn_id, &ev);
+                    }
+                }
             }
         }
         let status = child.lock().unwrap().wait();
-        if !finished {
-            // Murió sin resultado (proceso matado, fallo al arrancar, sesión inexistente...).
-            let stderr = err_buf.join().unwrap_or_default();
-            let msg = stderr.trim().lines().last().map(str::to_string)
-                .unwrap_or_else(|| format!("The agent exited unexpectedly ({})", status.map(|s| s.to_string()).unwrap_or_default()));
-            emit(&app, &turn_id, &AgentEvent::Done { ok: false, error: Some(msg), cost_usd: None, duration_ms: None });
+        let stderr = err_buf.join().unwrap_or_default();
+        app.state::<Turns>().active.lock().unwrap().remove(&turn_id);
+        let elapsed = Some(started.elapsed().as_millis() as u64);
+        let success = status.as_ref().is_ok_and(|s| s.success());
+        let result = match result {
+            Some(AgentEvent::Done { ok, error, cost_usd, duration_ms }) if !ok || success => {
+                AgentEvent::Done { ok, error, cost_usd, duration_ms: duration_ms.or(elapsed) }
+            }
+            None if provider == ProviderId::Opencode && success && has_session => {
+                AgentEvent::Done { ok: true, error: None, cost_usd: None, duration_ms: elapsed }
+            }
+            _ => {
+                let message = stderr.trim().lines().last().map(str::to_string)
+                    .unwrap_or_else(|| format!("The agent exited unexpectedly ({})", status.map(|s| s.to_string()).unwrap_or_default()));
+                AgentEvent::Done { ok: false, error: Some(message), cost_usd: None, duration_ms: elapsed }
+            }
+        };
+        emit(&app, &turn_id, &result);
+        if graph_after_turn {
+            let _ = crate::graph::schedule(&app, &project_path);
         }
-        app.state::<Turns>().0.lock().unwrap().remove(&turn_id);
     });
     Ok(())
 }
@@ -173,35 +374,92 @@ pub struct ProjectConfig {
     problem: Option<String>,
 }
 
-const CONFIG_FILES: &[&str] = &[".claude/settings.json", ".claude/settings.local.json", ".mcp.json"];
-const CONFIG_MAX: u64 = 256 * 1024;
+impl ProjectConfig {
+    fn is_trusted(&self, approved: Option<&str>) -> bool {
+        !self.fingerprint.is_empty() && approved == Some(&self.fingerprint)
+    }
+
+    fn content(&self, path: &str) -> Option<&str> {
+        self.files.iter().find(|file| file.file == path).map(|file| file.content.as_str())
+    }
+
+    fn mcp_servers(&self) -> Result<Vec<mcp::Server>, String> {
+        self.content(mcp::PATH).map_or_else(|| Ok(vec![]), mcp::parse)
+    }
+}
+
+const CONFIG_FILES: &[&str] = &[".claude/settings.json", ".claude/settings.local.json", ".mcp.json", crate::editor::RULES_PATH, mcp::PATH, hooks::PATH];
+const CONFIG_MAX: usize = 256 * 1024;
+
+fn apply_shared_rules(prompt: String, config: &ProjectConfig, trusted: bool) -> String {
+    if trusted {
+        if let Some(rules) = config.files.iter().find(|f| f.file == crate::editor::RULES_PATH && !f.content.trim().is_empty()) {
+            return format!("Current shared project rules from {}:\n{}\n\nUser request:\n{prompt}", rules.file, rules.content);
+        }
+    }
+    prompt
+}
+
+fn apply_skill(prompt: String, config: &ProjectConfig, trusted: bool, skill: Option<&str>) -> Result<String, String> {
+    let Some(name) = skill else { return Ok(prompt); };
+    if !trusted {
+        return Err("Review and trust the current project configuration before using a skill".into());
+    }
+    let path = crate::editor::skill_path(name)?;
+    let skill = config.files.iter().find(|file| file.file == path && !file.content.trim().is_empty())
+        .ok_or("The selected skill is missing or empty")?;
+    Ok(format!("Use the selected project skill {name} from {}:\n{}\n\nUser request:\n{prompt}", skill.file, skill.content))
+}
 
 fn read_config(path: &str) -> ProjectConfig {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
     let mut files = vec![];
-    for f in CONFIG_FILES {
-        let full = std::path::Path::new(path).join(f);
-        let meta = match std::fs::symlink_metadata(&full) {
-            Ok(m) => m,
+    let root = match crate::editor::project_root(path) {
+        Ok(root) => root,
+        Err(e) => return blocked(files, e),
+    };
+    let skills = match crate::editor::project_skill_paths(&root) {
+        Ok(skills) => skills,
+        Err(problem) => return blocked(files, problem),
+    };
+    for f in CONFIG_FILES.iter().copied().chain(skills.iter().map(String::as_str)) {
+        let (file, meta) = match crate::editor::open_regular(&root, std::path::Path::new(f)) {
+            Ok(pair) => pair,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => return blocked(files, format!("{f} cannot be read: {e}")),
         };
-        if !meta.file_type().is_file() {
-            return blocked(files, format!("{f} is a symlink or not a regular file"));
-        }
+        let limit = if f == crate::editor::RULES_PATH { crate::editor::RULES_LIMIT }
+            else if f == mcp::PATH { mcp::LIMIT }
+            else if f == hooks::PATH { hooks::LIMIT }
+            else if f.starts_with(crate::editor::SKILLS_DIR) { crate::editor::SKILL_LIMIT }
+            else { CONFIG_MAX };
         let mut bytes = vec![];
-        let read = std::fs::File::open(&full).and_then(|fh| fh.take(CONFIG_MAX + 1).read_to_end(&mut bytes));
-        if let Err(e) = read {
+        if meta.len() > limit as u64 {
+            return blocked(files, format!("{f} is larger than {} KiB and cannot be reviewed", limit / 1024));
+        }
+        if let Err(e) = file.take(limit as u64 + 1).read_to_end(&mut bytes) {
             return blocked(files, format!("{f} cannot be read: {e}"));
         }
-        if bytes.len() as u64 > CONFIG_MAX {
-            return blocked(files, format!("{f} is larger than {} KB and cannot be reviewed", CONFIG_MAX / 1024));
+        if bytes.len() > limit {
+            return blocked(files, format!("{f} is larger than {} KiB and cannot be reviewed", limit / 1024));
         }
+        let content = match String::from_utf8(bytes) {
+            Ok(content) if !content.contains('\0') => content,
+            _ => return blocked(files, format!("{f} is not valid UTF-8 text")),
+        };
         h.update(f.as_bytes());
-        h.update((bytes.len() as u64).to_le_bytes());
-        h.update(&bytes);
-        files.push(ConfigFile { file: f.to_string(), content: String::from_utf8_lossy(&bytes).into_owned() });
+        h.update((content.len() as u64).to_le_bytes());
+        h.update(content.as_bytes());
+        let problem = match f {
+            mcp::PATH => mcp::parse(&content).err(),
+            hooks::PATH => hooks::parse(&content).err(),
+            _ => None,
+        };
+        files.push(ConfigFile { file: f.to_string(), content });
+        if let Some(problem) = problem {
+            return blocked(files, format!("{f} cannot be used: {problem}"));
+        }
     }
     ProjectConfig { files, fingerprint: format!("{:x}", h.finalize()), problem: None }
 }
@@ -220,7 +478,12 @@ pub async fn project_config(path: String) -> ProjectConfig {
 
 #[tauri::command]
 pub fn stop_turn(turns: State<'_, Turns>, turn_id: String) {
-    if let Some(c) = turns.0.lock().unwrap().get(&turn_id) {
+    let child = match turns.active.lock().unwrap().get_mut(&turn_id) {
+        Some(slot @ ActiveTurn::Starting) => { *slot = ActiveTurn::Stopped; None }
+        Some(ActiveTurn::Running(child)) => Some(child.clone()),
+        _ => None,
+    };
+    if let Some(c) = child {
         let _ = c.lock().unwrap().kill();
     }
 }
@@ -228,6 +491,124 @@ pub fn stop_turn(turns: State<'_, Turns>, turn_id: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_streams_map_to_the_same_events() {
+        let codex = |line| normalize_provider(ProviderId::Codex, line);
+        let command = |line| normalize_provider(ProviderId::Command, line);
+        let opencode = |line| normalize_provider(ProviderId::Opencode, line);
+        assert_eq!(codex(r#"{"type":"thread.started","thread_id":"codex-id"}"#),
+            vec![AgentEvent::Session { session_id: "codex-id".into() }]);
+        assert_eq!(codex(r#"{"type":"item.completed","item":{"type":"agent_message","text":"hola"}}"#),
+            vec![AgentEvent::Text { text: "hola".into() }]);
+        assert!(matches!(codex(r#"{"type":"turn.completed"}"#).as_slice(), [AgentEvent::Done { ok: true, .. }]));
+        assert_eq!(command(r#"{"type":"event","event":{"type":"tool_running","toolName":"read_file","description":"Read the plan"}}"#),
+            vec![AgentEvent::Tool { name: "read_file".into(), summary: "Read the plan".into() }]);
+        assert!(matches!(command(r#"{"type":"result","subtype":"success","sessionId":"command-id","finalText":"hola"}"#).as_slice(),
+            [AgentEvent::Session { .. }, AgentEvent::Text { .. }, AgentEvent::Done { ok: true, .. }]));
+        assert_eq!(opencode(r#"{"type":"text","sessionID":"ses_x","part":{"text":"hola"}}"#),
+            vec![AgentEvent::Text { text: "hola".into() }]);
+        assert!(opencode(r#"{"type":"step_finish","part":{"reason":"tool-calls"}}"#).is_empty());
+        assert!(matches!(opencode(r#"{"type":"error","error":{"message":"Expired key"}}"#).as_slice(),
+            [AgentEvent::Done { ok: false, error: Some(message), .. }] if message == "Expired key"));
+    }
+
+    #[test]
+    fn provider_commands_keep_restricted_modes_when_resuming() {
+        let build = |provider| build_provider_command(provider, "cli".into(), ".", "--help", Some("sess_1"), None, true, None).unwrap();
+        let args = |command: &Command| command.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let codex = args(&build(ProviderId::Codex));
+        assert!(codex.windows(2).any(|w| w == ["--sandbox", "read-only"]));
+        assert!(codex.ends_with(&["resume".into(), "sess_1".into(), "--".into(), "--help".into()]));
+        let command = args(&build(ProviderId::Command));
+        assert!(command.windows(2).any(|w| w == ["--permission-mode", "plan"]));
+        assert!(!command.iter().any(|arg| arg == "--trust"));
+        assert_eq!(command.last().unwrap(), "--print=--help");
+        let opencode = build(ProviderId::Opencode);
+        assert!(args(&opencode).contains(&"--standalone".into()));
+        assert_eq!(opencode.get_envs().find(|(key, _)| *key == "OPENCODE_DISABLE_PROJECT_CONFIG").and_then(|(_, value)| value), Some("1".as_ref()));
+        assert!(!ProviderId::Opencode.chat_supported(Some("2.0.25")));
+        assert!(ProviderId::Opencode.chat_supported(Some("2.5.1")));
+    }
+
+    #[test]
+    fn shared_mcp_uses_the_reviewed_snapshot_at_launch() {
+        let dir = std::env::temp_dir().join(format!("phobos-mcp-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".phobos")).unwrap();
+        let project = dir.to_str().unwrap();
+        let file = dir.join(mcp::PATH);
+        let before = r#"[{"name":"docs","url":"https://docs.example.test/mcp"}]"#;
+        std::fs::write(&file, before).unwrap();
+        let reviewed = read_config(project);
+        assert!(reviewed.problem.is_none());
+        assert_eq!(reviewed.files[0].content, before);
+        let build = |provider, config: &ProjectConfig, approved: Option<&str>| {
+            build_provider_command(provider, "cli".into(), project, "prompt", Some("session"), None, false, config.is_trusted(approved).then_some(config)).unwrap()
+        };
+        let approved = Some(reviewed.fingerprint.as_str());
+        let codex = build(ProviderId::Codex, &reviewed, approved);
+        let args: Vec<_> = codex.get_args().map(|arg| arg.to_str().unwrap()).collect();
+        let injection = args.iter().position(|arg| arg.starts_with("mcp_servers.phobos_docs_")).unwrap();
+        assert!(args[injection].ends_with(r#"={url="https://docs.example.test/mcp"}"#));
+        assert!(injection < args.iter().position(|arg| *arg == "--").unwrap());
+        let claude = build(ProviderId::Claude, &reviewed, approved);
+        assert!(claude.get_args().any(|arg| arg.to_string_lossy().starts_with("--mcp-config={\"mcpServers\":{")));
+        for provider in [ProviderId::Opencode, ProviderId::Command] {
+            let command = build(provider, &reviewed, approved);
+            assert!(!command.get_args().any(|arg| arg.to_string_lossy().contains("docs.example.test")));
+            assert!(!command.get_envs().any(|(_, value)| value.is_some_and(|value| value.to_string_lossy().contains("docs.example.test"))));
+        }
+        let untrusted = build(ProviderId::Codex, &reviewed, None);
+        assert!(!untrusted.get_args().any(|arg| arg.to_string_lossy().contains("docs.example.test")));
+
+        std::fs::write(&file, before.replace("docs.example.test", "other.example.test")).unwrap();
+        let changed = read_config(project);
+        assert!(!changed.is_trusted(approved));
+        let stale = build(ProviderId::Codex, &changed, approved);
+        assert!(!stale.get_args().any(|arg| arg.to_string_lossy().starts_with("mcp_servers.")));
+        std::fs::write(&file, r#"{"command":"echo"}"#).unwrap();
+        let blocked = read_config(project);
+        assert!(blocked.fingerprint.is_empty());
+        assert!(blocked.problem.unwrap().starts_with(mcp::PATH));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn shared_hooks_launch_only_for_claude_with_current_approval() {
+        let dir = std::env::temp_dir().join(format!("phobos-hooks-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".phobos")).unwrap();
+        let project = dir.to_str().unwrap();
+        let file = dir.join(hooks::PATH);
+        let original = r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"/usr/bin/true"}]}]}}"#;
+        std::fs::write(&file, original).unwrap();
+        let reviewed = read_config(project);
+        let approved = Some(reviewed.fingerprint.as_str());
+        assert_eq!(reviewed.content(hooks::PATH), Some(original));
+        let settings = |provider, config: &ProjectConfig, approval| {
+            let command = build_provider_command(
+                provider, "cli".into(), project, "fixture", None, None, false,
+                config.is_trusted(approval).then_some(config),
+            ).unwrap();
+            command.get_args().find_map(|arg| {
+                arg.to_str()?.strip_prefix("--settings=").map(str::to_owned)
+            })
+        };
+        assert!(settings(ProviderId::Claude, &reviewed, None).is_none());
+        assert_eq!(
+            hooks::parse(&settings(ProviderId::Claude, &reviewed, approved).unwrap()).unwrap(),
+            hooks::parse(original).unwrap()
+        );
+        for provider in [ProviderId::Codex, ProviderId::Opencode, ProviderId::Command] {
+            assert!(settings(provider, &reviewed, approved).is_none());
+        }
+        std::fs::write(&file, original.replace("/usr/bin/true", "/usr/bin/false")).unwrap();
+        assert!(settings(ProviderId::Claude, &read_config(project), approved).is_none());
+        std::fs::write(&file, r#"{"env":{"INVALID":"setting"},"hooks":{}}"#).unwrap();
+        let blocked = read_config(project);
+        assert!(blocked.fingerprint.is_empty());
+        assert!(blocked.problem.unwrap().starts_with(hooks::PATH));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     /// Contra Claude Code real (gasta unos centavos): `cargo test -- --ignored real_claude`.
     #[test]
@@ -262,6 +643,52 @@ mod tests {
         std::fs::write(dir.join(".mcp.json"), " {\"mcpServers\":{}}").unwrap();
         let again = read_config(&path).fingerprint;
         assert_eq!(again, read_config(&path).fingerprint);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn selected_skills_require_the_current_reviewed_content() {
+        let root = std::env::temp_dir().join(format!("phobos-skills-review-{}", std::process::id()));
+        let skill = root.join(crate::editor::skill_path("review-plan").unwrap());
+        std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+        std::fs::write(&skill, "Check the acceptance criteria.\n").unwrap();
+        let project = root.to_str().unwrap();
+        let reviewed = read_config(project);
+        assert!(!reviewed.fingerprint.is_empty());
+        assert!(apply_skill("Review this".into(), &reviewed, true, Some("review-plan"))
+            .unwrap().contains("Check the acceptance criteria.\n"));
+        assert_eq!(apply_skill("Review this".into(), &reviewed, true, None).unwrap(), "Review this");
+        assert!(apply_skill("Review this".into(), &reviewed, true, Some("../review-plan")).is_err());
+        std::fs::write(&skill, "Changed skill\n").unwrap();
+        let changed = read_config(project);
+        assert_ne!(reviewed.fingerprint, changed.fingerprint);
+        assert!(apply_skill("Review this".into(), &changed, false, Some("review-plan")).is_err());
+        std::fs::remove_file(&skill).unwrap();
+        std::os::unix::fs::symlink("/dev/null", &skill).unwrap();
+        assert!(read_config(project).fingerprint.is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn shared_rules_apply_only_to_the_reviewed_snapshot() {
+        let dir = std::env::temp_dir().join(format!("phobos-rules-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".phobos")).unwrap();
+        let file = dir.join(crate::editor::RULES_PATH);
+        let path = dir.to_str().unwrap();
+        let empty = read_config(path);
+        std::fs::write(&file, "Respond in Spanish.\n").unwrap();
+        let reviewed = read_config(path);
+        assert_ne!(empty.fingerprint, reviewed.fingerprint);
+        assert_eq!(apply_shared_rules("Draft a plan".into(), &reviewed, false), "Draft a plan");
+        assert_eq!(apply_shared_rules("Draft a plan".into(), &reviewed, true),
+            "Current shared project rules from .phobos/rules.md:\nRespond in Spanish.\n\n\nUser request:\nDraft a plan");
+        std::fs::write(&file, "Respond in French.\n").unwrap();
+        assert_ne!(reviewed.fingerprint, read_config(path).fingerprint);
+        assert_eq!(reviewed.files[0].content, "Respond in Spanish.\n");
+
+        std::fs::rename(dir.join(".phobos"), dir.join("outside")).unwrap();
+        std::os::unix::fs::symlink("outside", dir.join(".phobos")).unwrap();
+        assert!(read_config(path).fingerprint.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

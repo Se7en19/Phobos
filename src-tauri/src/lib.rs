@@ -1,18 +1,45 @@
 mod agent;
+mod checkpoint;
+mod editor;
+mod graph;
+mod hooks;
+mod mcp;
 mod providers;
+mod terminal;
 
 
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(agent::Turns::default())
+        .manage(std::sync::Arc::new(terminal::Terminals::default()))
+        .manage(graph::GraphTasks::default())
         .invoke_handler(tauri::generate_handler![
             providers::detect_providers,
             providers::git_branch,
             providers::local_user,
             agent::start_turn,
             agent::stop_turn,
-            agent::project_config
+            agent::project_config,
+            editor::editor_list,
+            editor::editor_read,
+            editor::editor_save,
+            editor::editor_open_rules,
+            editor::editor_claude_rules,
+            editor::editor_export_rules,
+            editor::editor_open_skill,
+            editor::editor_read_skill,
+            editor::editor_open_mcp,
+            editor::editor_read_claude_mcp,
+            editor::editor_open_hooks,
+            editor::editor_claude_hooks,
+            graph::graph_status,
+            graph::graph_refresh,
+            terminal::terminal_start,
+            terminal::terminal_read,
+            terminal::terminal_write,
+            terminal::terminal_resize,
+            terminal::terminal_close
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar Phobos");

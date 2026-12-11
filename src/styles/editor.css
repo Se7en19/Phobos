@@ -1,0 +1,29 @@
+.editor-host { display: flex; flex: 1; min-height: 0; }
+.editor-host[hidden], .editor-code[hidden] { display: none; }
+.editor-workspace { display: flex; width: 100%; min-height: 0; min-width: 0; }
+.editor-explorer { display: flex; flex-direction: column; width: clamp(180px, 22%, 240px); flex-shrink: 0; background: var(--surface); border-inline-end: 1px solid var(--border); }
+.editor-main { display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column; }
+.editor-toolbar { display: flex; align-items: center; gap: 8px; padding: 4px 8px; min-height: 42px; flex-shrink: 0; background: var(--surface); border-block-end: 1px solid var(--border); }
+.editor-toolbar-label { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-toolbar-label svg, .editor-tree-row svg, .editor-file svg { flex-shrink: 0; color: var(--text-muted); }
+.editor-explorer .editor-toolbar > button, .editor-terminal .editor-toolbar > button { margin-inline-start: auto; flex-shrink: 0; }
+.editor-tree { flex: 1; min-height: 0; overflow: auto; padding: 8px; }
+.editor-tree-list { margin: 0; padding: 0; list-style: none; }
+.editor-tree-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 0 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text-secondary); text-align: start; font: 12px var(--font-mono); cursor: pointer; }
+.editor-tree-row span, .editor-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-tree-row:hover, .editor-file button:hover { background: var(--surface-low); color: var(--text-primary); }
+.editor-tree-row[aria-current="true"], .editor-file[data-current="true"] { background: var(--surface-high); color: var(--text-primary); border-color: var(--border); }
+.editor-tree-message { margin: 8px; font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.editor-files { flex: 1; display: flex; min-width: 0; align-items: center; gap: 4px; overflow-x: auto; }
+.editor-file { flex: 0 0 auto; display: flex; max-width: 250px; min-height: 30px; border: 1px solid transparent; border-radius: 6px; color: var(--text-secondary); }
+.editor-file button { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 8px; border: 0; background: transparent; color: inherit; font: 12px var(--font-mono); cursor: pointer; }
+.editor-file button:disabled { cursor: default; opacity: .5; }
+.editor-unsaved { flex: 0 0 6px; background: var(--accent); }
+.editor-code { flex: 1; min-width: 0; min-height: 0; }
+.editor-error { margin: 8px; }
+.editor-welcome { display: grid; place-content: center; justify-items: center; gap: 16px; flex: 1; min-height: 0; padding: 24px; text-align: center; }
+.editor-welcome h1 { margin: 0; font-size: 18px; font-weight: 600; }
+.editor-terminal { flex: 0 0 clamp(144px, 29vh, 260px); min-height: 0; display: flex; flex-direction: column; background: var(--surface); border-block-start: 1px solid var(--border); }
+.editor-terminal-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); font-size: 12px; }
+.terminal-screen { flex: 1; min-width: 0; min-height: 0; padding: 8px 10px; }
+.terminal-screen > .xterm { height: 100%; }

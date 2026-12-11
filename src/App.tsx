@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { detectProviders, gitBranch, localUser, projectConfig, type ProviderStatus } from "./ipc";
+import { detectProviders, gitBranch, localUser, openHooks, openMcp, openRules, openSkill, projectConfig, sharedHooksPath, sharedMcpPath, sharedRulesPath, sharedSkillsPath, type DiskDocument, type ProjectConfig, type ProviderStatus } from "./ipc";
 import { loadPrefs } from "./state/prefs";
 import { loadCurrent, loadTrusted, trustProject, loadRecent, openProject, tildePath, type Project } from "./state/projects";
 import { useAgent } from "./state/useAgent";
 import { emptyChat } from "./state/chat";
+import { emptyWorkspace, type Workspace } from "./state/editor";
 import { Splash } from "./app/Splash";
 import { Sidebar, type NavTarget } from "./app/Sidebar";
 import { Chat } from "./app/Chat";
@@ -12,10 +14,12 @@ import { Placeholder } from "./app/Placeholder";
 import { Settings, NotBuilt } from "./app/Settings";
 import { Connections } from "./app/Connections";
 import { Appearance } from "./app/Appearance";
+import { ProjectGraph, SharedJsonSettings, SharedRules, SharedSkills } from "./app/ProjectSettings";
+
+const Editor = lazy(() => import("./app/Editor"));
 
 const PLACEHOLDERS: Partial<Record<NavTarget, [string, string]>> = {
   workspaces: ["Workspaces", "a later phase"],
-  integrations: ["Integrations", "phase 6"],
   more: ["More", "a later phase"],
 };
 
@@ -24,6 +28,8 @@ export default function App() {
   const [nav, setNav] = useState<NavTarget>("chat");
   const [settingsPage, setSettingsPage] = useState("Connections");
   const [mode, setMode] = useState<"chat" | "editor">("chat");
+  const [editorOpened, setEditorOpened] = useState(false);
+  const [workspaces, setWorkspaces] = useState<Record<string, Workspace>>({});
   const [taskBoard, setTaskBoard] = useState(false);
   const [project, setProject] = useState<Project | null>(loadCurrent);
   const [recent, setRecent] = useState<Project[]>(loadRecent);
@@ -33,11 +39,36 @@ export default function App() {
   const [collapsed, setCollapsed] = useState(false);
   const [overlay, setOverlay] = useState(false);
   const [trusted, setTrusted] = useState<Record<string, string>>(loadTrusted);
-  const [configFp, setConfigFp] = useState<string | null>(null);
+  const [config, setConfig] = useState<ProjectConfig | null>(null);
+  const configFp = config?.fingerprint ?? null;
+  const hasRules = config?.files.some((file) => file.file === sharedRulesPath) === true;
+  const hasMcp = config?.files.some((file) => file.file === sharedMcpPath) === true;
+  const hasHooks = config?.files.some((file) => file.file === sharedHooksPath) === true;
+  const skills = (config?.files ?? []).filter((file) => file.file.startsWith(`${sharedSkillsPath}/`)).map(({ file, content }) => ({
+    name: file.slice(sharedSkillsPath.length + 1, -"/SKILL.md".length),
+    ready: !!content.trim(),
+  }));
+  const hasSharedConfig = hasRules || hasMcp || hasHooks || skills.length > 0 || config?.problem?.startsWith(".phobos/") === true;
   const storedFp = project ? trusted[project.path] : undefined;
   const trust: "yes" | "no" | "changed" = !storedFp ? "no" : storedFp === configFp ? "yes" : configFp === null ? "no" : "changed";
   const agents = useAgent();
   const chat = (project && agents.chats[project.path]) || emptyChat;
+  const projectPath = project?.path;
+  const activeProject = useRef(projectPath);
+  activeProject.current = projectPath;
+  const workspace = (projectPath && workspaces[projectPath]) || emptyWorkspace;
+  const updateWorkspace = useCallback((update: (workspace: Workspace) => Workspace) => {
+    if (projectPath) setWorkspaces((all) => ({ ...all, [projectPath]: update(all[projectPath] ?? emptyWorkspace) }));
+  }, [projectPath]);
+  const dirty = useRef(false);
+  dirty.current = Object.values(workspaces).some((s) => s.files.some((file) => file.text !== file.saved));
+
+  useEffect(() => {
+    const off = getCurrentWindow().onCloseRequested((event) => {
+      if (dirty.current && !window.confirm("Close Phobos and discard unsaved edits?")) event.preventDefault();
+    });
+    return () => { void off.then((unlisten) => unlisten(), () => {}); };
+  }, []);
 
   const rescan = useCallback(async () => {
     setProviders(null);
@@ -51,34 +82,65 @@ export default function App() {
   // La huella se relee al abrir el proyecto y al terminar cada turno (el agente pudo tocar la configuración).
   const turnRunning = !!chat.turnId;
   useEffect(() => {
-    setConfigFp(null);
-    if (project && !turnRunning) projectConfig(project.path).then((c) => setConfigFp(c.fingerprint), () => {});
-  }, [project, turnRunning]);
+    let active = true;
+    setConfig(null);
+    if (project && !turnRunning) projectConfig(project.path).then((c) => { if (active) setConfig(c); }, () => {});
+    return () => { active = false; };
+  }, [project, turnRunning, mode, nav]);
 
   const use = (path: string) => { const r = openProject(path); setProject(r.current); setRecent(r.recent); setNav("chat"); setTaskBoard(false); };
   const pickFolder = async () => { const dir = await openDialog({ directory: true, title: "Open a project" }); if (typeof dir === "string") use(dir); };
   const go = (t: NavTarget) => {
     setTaskBoard(false);
-    if (t === "agents") { setSettingsPage("Connections"); setNav("settings"); return; }
+    if (t === "agents" || t === "integrations") { setSettingsPage(t === "agents" ? "Connections" : "Graph"); setNav("settings"); return; }
     if (t === "chat") setMode("chat");
     setNav(t);
   };
 
+  async function editShared(path: string, load: (project: string) => Promise<DiskDocument>, imported?: string) {
+    if (!projectPath) return;
+    const doc = await load(projectPath);
+    if (activeProject.current !== projectPath) return;
+    if (path !== sharedRulesPath && imported && (doc.revision || workspace.files.some((file) => file.path === path))) {
+      throw new Error(`${path} already exists or is open in the editor.`);
+    }
+    updateWorkspace((s) => {
+      const current = s.files.find((file) => file.path === path);
+      const draft = current ?? { ...doc, saved: doc.text, path };
+      let text = draft.text;
+      if (imported && text !== imported && !text.endsWith(`\n\n${imported}`)) {
+        text = [text, imported].filter((part) => part.trim()).join("\n\n");
+      }
+      const edited = text === draft.text ? draft : { ...draft, text, draftVersion: (draft.draftVersion ?? 0) + 1 };
+      const files = current ? s.files.map((file) => file.path === path ? edited : file) : [...s.files, edited];
+      return { active: path, files };
+    });
+    setEditorOpened(true);
+    setMode("editor");
+    setNav("chat");
+    setTaskBoard(false);
+  }
+
   if (splash) return <Splash onDone={() => setSplash(false)} />;
 
-  if (nav === "settings") {
-    return (
+  const placeholder = PLACEHOLDERS[nav];
+  const showingEditor = nav === "chat" && mode === "editor" && !taskBoard;
+  return (
+    <>
+      {nav === "settings" && (
       <Settings page={settingsPage} setPage={setSettingsPage} back={() => setNav("chat")}>
         {settingsPage === "Connections" ? <Connections providers={providers} user={user} rescan={rescan} />
           : settingsPage === "Appearance" ? <Appearance />
+          : settingsPage === "Rules" ? <SharedRules key={projectPath} project={projectPath} exists={hasRules} edit={(imported) => editShared(sharedRulesPath, openRules, imported)} />
+          : settingsPage === "Skills" ? <SharedSkills key={projectPath} project={projectPath} skills={skills.map((skill) => skill.name)}
+              edit={(name, imported) => editShared(`${sharedSkillsPath}/${name}/SKILL.md`, (project) => openSkill(project, name), imported)} />
+          : settingsPage === "MCP servers" ? <SharedJsonSettings key={`mcp:${projectPath}`} kind="mcp" project={projectPath} exists={hasMcp} edit={(imported) => editShared(sharedMcpPath, openMcp, imported)} />
+          : settingsPage === "Hooks" ? <SharedJsonSettings key={`hooks:${projectPath}`} kind="hooks" project={projectPath} exists={hasHooks} edit={(imported) => editShared(sharedHooksPath, openHooks, imported)} />
+          : settingsPage === "Graph" ? <ProjectGraph key={projectPath} project={projectPath} />
           : <NotBuilt title={settingsPage} />}
       </Settings>
-    );
-  }
-
-  const placeholder = PLACEHOLDERS[nav];
-  return (
-    <div className="app-shell">
+      )}
+    <div className="app-shell" style={nav === "settings" ? { display: "none" } : undefined}>
       <Sidebar active={nav} go={go} user={user} project={project} recent={recent} openRecent={(p) => use(p.path)}
         collapsed={collapsed} setCollapsed={setCollapsed} overlay={overlay} setOverlay={setOverlay} />
       <div className="main-col">
@@ -94,7 +156,7 @@ export default function App() {
           <div role="tablist" aria-label="Workspace mode" className="segmented">
             {(["chat", "editor"] as const).map((m) => (
               <button key={m} role="tab" aria-selected={!placeholder && !taskBoard && mode === m} type="button" className="segmented-item"
-                onClick={() => { setMode(m); setNav("chat"); setTaskBoard(false); }}>
+                onClick={() => { setMode(m); if (m === "editor") setEditorOpened(true); setNav("chat"); setTaskBoard(false); }}>
                 {m === "chat" ? "Chat" : "Editor"}
               </button>
             ))}
@@ -107,13 +169,20 @@ export default function App() {
         </header>
         {placeholder ? <Placeholder title={placeholder[0]} phase={placeholder[1]} />
           : taskBoard ? <Placeholder title="Task board" phase="phase 7" />
-          : mode === "editor" ? <Placeholder title="Editor mode" phase="phase 5" />
-          : <Chat project={project} recent={recent} user={user} providers={providers} open={pickFolder}
-            agent={{ chat, trust, onTrust: (fp) => { if (project) { setTrusted(trustProject(project.path, fp)); setConfigFp(fp); } },
-              send: (prompt, autoEdit) => project && agents.send(project.path, prompt, autoEdit, storedFp, chat.sessionId),
+          : nav === "settings" || showingEditor ? null
+          : <Chat key={project?.path} project={project} recent={recent} user={user} providers={providers} open={pickFolder}
+            agent={{ chat, trust, hasSharedConfig, skills: skills.filter((skill) => skill.ready).map((skill) => skill.name),
+              onTrust: (reviewed) => { if (project) { setTrusted(trustProject(project.path, reviewed.fingerprint)); setConfig(reviewed); } },
+              send: (request, autoEdit) => project && agents.send(project.path, request, autoEdit, storedFp),
               stop: () => project && agents.stop(project.path),
               retry: (autoEdit) => project && agents.retry(project.path, autoEdit, storedFp) }} openRecent={(p) => use(p.path)} />}
+        {editorOpened && <div className="editor-host" hidden={!showingEditor}>
+          <Suspense fallback={<div className="editor-welcome" role="status">Loading editor…</div>}>
+            <Editor key={projectPath} project={project} workspace={workspace} update={updateWorkspace} openProject={pickFolder} />
+          </Suspense>
+        </div>}
       </div>
     </div>
+    </>
   );
 }
