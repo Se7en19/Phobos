@@ -42,12 +42,14 @@ export default function App() {
   const [trusted, setTrusted] = useState<Record<string, string>>(loadTrusted);
   const [config, setConfig] = useState<ProjectConfig | null>(null);
   const configFp = config?.fingerprint ?? null;
+  const fileText = (path: string) => config?.files.find((file) => file.file === path)?.content;
   const hasRules = config?.files.some((file) => file.file === sharedRulesPath) === true;
   const hasMcp = config?.files.some((file) => file.file === sharedMcpPath) === true;
   const hasHooks = config?.files.some((file) => file.file === sharedHooksPath) === true;
   const hasPlugins = config?.files.some((file) => file.file === sharedPluginsPath) === true;
   const skills = (config?.files ?? []).filter((file) => file.file.startsWith(`${sharedSkillsPath}/`)).map(({ file, content }) => ({
     name: file.slice(sharedSkillsPath.length + 1, -"/SKILL.md".length),
+    content,
     ready: !!content.trim(),
   }));
   const hasSharedConfig = hasRules || hasMcp || hasHooks || hasPlugins || skills.length > 0 || config?.problem?.startsWith(".phobos/") === true;
@@ -153,12 +155,12 @@ export default function App() {
       <Settings page={settingsPage} setPage={setSettingsPage} back={() => setNav("chat")}>
         {settingsPage === "Connections" ? <Connections providers={providers} user={user} rescan={rescan} />
           : settingsPage === "Appearance" ? <Appearance />
-          : settingsPage === "Rules" ? <SharedRules key={projectPath} project={projectPath} exists={hasRules} edit={(imported) => editShared(sharedRulesPath, openRules, imported)} />
-          : settingsPage === "Skills" ? <SharedSkills key={projectPath} project={projectPath} skills={skills.map((skill) => skill.name)}
+          : settingsPage === "Rules" ? <SharedRules key={projectPath} project={projectPath} exists={hasRules} content={fileText(sharedRulesPath)} edit={(imported) => editShared(sharedRulesPath, openRules, imported)} />
+          : settingsPage === "Skills" ? <SharedSkills key={projectPath} project={projectPath} skills={skills}
               edit={(name, imported) => editShared(`${sharedSkillsPath}/${name}/SKILL.md`, (project) => openSkill(project, name), imported)} />
-          : settingsPage === "MCP servers" ? <SharedJsonSettings key={`mcp:${projectPath}`} kind="mcp" project={projectPath} exists={hasMcp} edit={(imported) => editShared(sharedMcpPath, openMcp, imported)} />
-          : settingsPage === "Hooks" ? <SharedJsonSettings key={`hooks:${projectPath}`} kind="hooks" project={projectPath} exists={hasHooks} edit={(imported) => editShared(sharedHooksPath, openHooks, imported)} />
-          : settingsPage === "Plugins" ? <SharedJsonSettings key={`plugins:${projectPath}`} kind="plugins" project={projectPath} exists={hasPlugins} edit={(imported) => editShared(sharedPluginsPath, openPlugins, imported)} />
+          : settingsPage === "MCP servers" ? <SharedJsonSettings key={`mcp:${projectPath}`} kind="mcp" project={projectPath} exists={hasMcp} content={fileText(sharedMcpPath)} edit={(imported) => editShared(sharedMcpPath, openMcp, imported)} />
+          : settingsPage === "Hooks" ? <SharedJsonSettings key={`hooks:${projectPath}`} kind="hooks" project={projectPath} exists={hasHooks} content={fileText(sharedHooksPath)} edit={(imported) => editShared(sharedHooksPath, openHooks, imported)} />
+          : settingsPage === "Plugins" ? <SharedJsonSettings key={`plugins:${projectPath}`} kind="plugins" project={projectPath} exists={hasPlugins} content={fileText(sharedPluginsPath)} edit={(imported) => editShared(sharedPluginsPath, openPlugins, imported)} />
           : settingsPage === "Graph" ? <ProjectGraph key={projectPath} project={projectPath} />
           : <NotBuilt title={settingsPage} />}
       </Settings>
