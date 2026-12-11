@@ -1,9 +1,34 @@
+import { useSyncExternalStore } from "react";
 // Preferencias de apariencia, guardadas en localStorage.
 export type ThemePref = "system" | "light" | "dark";
-export type Prefs = { theme: ThemePref; accent: string | null; reduceMotion: boolean };
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+export type ModelPref = { model: string; effort: Effort };
+export type Prefs = {
+  theme: ThemePref; accent: string | null; reduceMotion: boolean;
+  density: "comfortable" | "compact"; sidebar: "left" | "right";
+  launchAnimation: boolean; openLast: boolean; startMode: "chat" | "editor";
+  locale: string; timeFormat: "system" | "12h" | "24h";
+  profileName: string;
+  /** "provider" ids; el modelo y el esfuerzo salen de `models`. */
+  defaultChat: string;
+  models: Record<string, ModelPref>;
+  editorFont: string; fontSize: number; shell: string; scrollback: number;
+  keys: Record<string, string>;
+  verbose: boolean; projectsFolder: string;
+};
+
+export const COMMANDS = {
+  mode: { label: "Switch Chat / Editor mode", keys: "Mod+Shift+M" },
+  terminal: { label: "Toggle integrated terminal", keys: "Ctrl+`" },
+} as const;
 
 const KEY = "phobos.prefs";
-const DEFAULTS: Prefs = { theme: "system", accent: null, reduceMotion: false };
+const DEFAULTS: Prefs = {
+  theme: "system", accent: null, reduceMotion: false, density: "comfortable", sidebar: "left",
+  launchAnimation: true, openLast: true, startMode: "chat", locale: "en-US", timeFormat: "system",
+  profileName: "", defaultChat: "claude", models: {},
+  editorFont: "JetBrains Mono", fontSize: 13, shell: "", scrollback: 10000, keys: {}, verbose: false, projectsFolder: "",
+};
 const systemDark = () => matchMedia("(prefers-color-scheme: dark)");
 
 export function resolveTheme(pref: ThemePref, isSystemDark: boolean): "light" | "dark" {
@@ -18,9 +43,24 @@ export function loadPrefs(): Prefs {
   }
 }
 
+const listeners = new Set<() => void>();
 export function savePrefs(p: Prefs) {
   try { localStorage.setItem(KEY, JSON.stringify(p)); } catch { /* sin persistencia, se aplica igual */ }
   applyPrefs(p);
+  listeners.forEach((l) => l());
+}
+export const updatePrefs = (patch: Partial<Prefs>) => savePrefs({ ...loadPrefs(), ...patch });
+export const resetPrefs = () => { localStorage.removeItem(KEY); applyPrefs(DEFAULTS); listeners.forEach((l) => l()); };
+
+/** Preferencias vivas: cualquier pantalla que guarde cambios refresca a las demás. */
+export function usePrefs(): Prefs {
+  return useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l); }, snapshot);
+}
+let cached = { raw: "", value: DEFAULTS };
+function snapshot(): Prefs {
+  const raw = localStorage.getItem(KEY) ?? "";
+  if (raw !== cached.raw) cached = { raw, value: loadPrefs() };
+  return cached.value;
 }
 
 export function applyPrefs(p: Prefs) {
@@ -37,6 +77,8 @@ export function applyPrefs(p: Prefs) {
     root.style.removeProperty("--accent-hover");
   }
   root.toggleAttribute("data-reduce-motion", p.reduceMotion);
+  root.dataset.density = p.density;
+  root.dataset.sidebar = p.sidebar;
 }
 
 // Con "System", seguir los cambios del sistema en caliente.

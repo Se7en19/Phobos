@@ -5,6 +5,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 import { closeTerminal, readTerminal, resizeTerminal, startTerminal, writeTerminal } from "../ipc";
 import { Icon } from "../ui/Icon";
+import { loadPrefs } from "../state/prefs";
 
 export default function TerminalPane({ project, close }: { project: string; close: () => void }) {
   const host = useRef<HTMLDivElement>(null);
@@ -12,7 +13,8 @@ export default function TerminalPane({ project, close }: { project: string; clos
 
   useEffect(() => {
     const container = host.current!;
-    const terminal = new Terminal({ fontFamily: "JetBrains Mono, monospace", fontSize: 12, scrollback: 3000, cursorBlink: false, screenReaderMode: true });
+    const prefs = loadPrefs();
+    const terminal = new Terminal({ fontFamily: `"${prefs.editorFont}", monospace`, fontSize: Math.max(10, prefs.fontSize - 1), scrollback: Math.min(Math.max(prefs.scrollback, 100), 100000), cursorBlink: false, screenReaderMode: true });
     const fit = new FitAddon();
     terminal.loadAddon(fit);
     const theme = () => {
@@ -54,7 +56,7 @@ export default function TerminalPane({ project, close }: { project: string; clos
     });
 
     void (async () => {
-      const session = await startTerminal(project, terminal.cols, terminal.rows);
+      const session = await startTerminal(project, terminal.cols, terminal.rows, prefs.shell);
       if (!active) { await closeTerminal(session); return; }
       id = session;
       await resizeTerminal(session, terminal.cols, terminal.rows);

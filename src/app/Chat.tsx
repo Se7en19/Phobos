@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Icon } from "../ui/Icon";
+import { usePrefs } from "../state/prefs";
 import { TrustDialog } from "./TrustDialog";
 import { Mark } from "../ui/Mark";
 import { providerColor, providerNames, isReady, type ProjectConfig, type ProviderId, type ProviderStatus } from "../ipc";
@@ -110,6 +112,38 @@ function Conversation({ agent, autoEdit }: { agent: Agent; autoEdit: boolean }) 
   );
 }
 
+function ModelChip({ provider, providers, model, effort, disabled, setProvider, setModel }: {
+  provider: ProviderId; providers: ProviderStatus[] | null; model: string; effort?: string; disabled: boolean; setProvider: (id: ProviderId) => void; setModel: (m: string) => void;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  const pop = useRef<HTMLDivElement>(null);
+  const place = () => {
+    const r = button.current!.getBoundingClientRect();
+    pop.current!.style.left = `${Math.max(8, Math.min(r.left, innerWidth - 288))}px`;
+    pop.current!.style.bottom = `${innerHeight - r.top + 8}px`;
+  };
+  return (
+    <>
+      <button ref={button} type="button" className="btn btn-secondary" disabled={disabled} popoverTarget="model-pop" aria-label="Provider and model">
+        <span className="dot-6" style={{ background: providerColor(provider) }} />
+        <span>{providerNames[provider]}</span>
+        {model && <span className="font-mono" style={{ fontSize: 12, color: "var(--text-muted)" }}>{model}</span>}
+        {effort && <span style={{ fontSize: 12, color: "var(--on-accent-subtle)" }}>{effort[0].toUpperCase() + effort.slice(1)}</span>}
+      </button>
+      <div ref={pop} id="model-pop" popover="auto" className="model-pop" onBeforeToggle={(e) => { if (e.newState === "open") place(); }}>
+        <label className="field"><span>Provider</span>
+          <select className="select" value={provider} onChange={(e) => setProvider(e.target.value as ProviderId)}>
+            {chatProviders.map((id) => <option key={id} value={id}>{providerNames[id]}{providers && !providers.some((p) => p.id === id && isReady(p)) ? " (unavailable)" : ""}</option>)}
+          </select>
+        </label>
+        <label className="field"><span>Model</span>
+          <input className="input font-mono" type="text" placeholder="CLI default" value={model} maxLength={200} onChange={(e) => setModel(e.target.value)} />
+        </label>
+      </div>
+    </>
+  );
+}
+
 function Composer({ project, providers, agent, autoEdit, setAutoEdit }: { project: Project; providers: ProviderStatus[] | null; agent: Agent; autoEdit: boolean; setAutoEdit: (v: boolean) => void }) {
   const [text, setText] = useState("");
   const [askTrust, setAskTrust] = useState(false);
@@ -118,10 +152,12 @@ function Composer({ project, providers, agent, autoEdit, setAutoEdit }: { projec
   const [planPath, setPlanPath] = useState("");
   const [skill, setSkill] = useState("");
   const last = agent.chat.lastTurn;
-  const provider = selected ?? last?.provider ?? chatProviders.find((id) => providers?.some((p) => p.id === id && isReady(p))) ?? "claude";
+  const prefs = usePrefs();
+  const readyId = (id: string) => providers?.some((p) => p.id === id && isReady(p));
+  const provider = selected ?? last?.provider ?? chatProviders.find((id) => id === prefs.defaultChat && readyId(id)) ?? chatProviders.find((id) => readyId(id)) ?? "claude";
   const info = providers?.find((p) => p.id === provider);
   const ready = !!info && isReady(info);
-  const model = models[provider] ?? (last?.provider === provider ? last.model : undefined) ?? "";
+  const model = models[provider] ?? (last?.provider === provider ? last.model : undefined) ?? prefs.models[provider]?.model ?? "";
   const claude = provider === "claude";
   const handoff = !!last && last.provider !== provider;
   const streaming = !!agent.chat.turnId;
@@ -132,9 +168,18 @@ function Composer({ project, providers, agent, autoEdit, setAutoEdit }: { projec
     : ready ? `${providerNames[provider]} ready`
     : `${providerNames[provider]} is not available`;
 
+  // Adjuntar = escribir la ruta del archivo en el mensaje (relativa al proyecto si cae dentro), no se copia nada.
+  async function attach() {
+    const picked = await openDialog({ multiple: true, title: "Reference files", defaultPath: project.path });
+    const files = Array.isArray(picked) ? picked : picked ? [picked] : [];
+    const refs = files.map((f) => { const rel = f.startsWith(`${project.path}/`) ? f.slice(project.path.length + 1) : f; return /\s/.test(rel) ? `"${rel}"` : rel; })
+      .map((r) => (claude ? `@${r}` : r)).join(" ");
+    if (refs) setText((t) => (t && !t.endsWith(" ") ? `${t} ${refs} ` : `${t}${refs} `));
+  }
+
   function submit() {
     if (!canSend) return;
-    agent.send({ provider, prompt: text.trim(), model: model.trim() || undefined, planPath: handoff ? planPath.trim() || undefined : undefined, skill: agent.trust === "yes" && agent.skills.includes(skill) ? skill : undefined },
+    agent.send({ provider, prompt: text.trim(), model: model.trim() || undefined, effort: prefs.models[provider]?.effort, planPath: handoff ? planPath.trim() || undefined : undefined, skill: agent.trust === "yes" && agent.skills.includes(skill) ? skill : undefined },
       claude && autoEdit && agent.trust === "yes");
     setText("");
     setPlanPath("");
@@ -175,20 +220,14 @@ function Composer({ project, providers, agent, autoEdit, setAutoEdit }: { projec
         </div>
         <div className="composer-bar">
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <button type="button" aria-label="Attach" className="btn btn-secondary btn-icon" disabled title="Attachments arrive in a later phase"><Icon name="plus" /></button>
+            <button type="button" aria-label="Attach files" title="Reference files in your message" className="btn btn-secondary btn-icon" disabled={streaming} onClick={() => void attach()}><Icon name="plus" /></button>
             {claude ? <button type="button" className="btn btn-secondary" aria-pressed={autoEdit && agent.trust === "yes"} disabled={streaming || agent.trust !== "yes"}
               title={agent.trust !== "yes" ? "Trust the project to allow Auto-edit" : autoEdit ? "Claude edits files without asking" : "Claude asks before editing; in this mode it can only read until a prompt is supported"}
               onClick={() => setAutoEdit(!autoEdit)}>
               {autoEdit && agent.trust === "yes" ? "Auto-edit" : "Ask for approval"}
             </button> : <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{provider === "codex" ? "Read-only sandbox" : "Plan mode"}</span>}
-            <select aria-label="Agent provider" className="btn btn-secondary" value={provider} disabled={streaming}
-              onChange={(e) => setSelected(e.target.value as ProviderId)}>
-              {chatProviders.map((id) => (
-                <option key={id} value={id}>{providerNames[id]}{providers && !providers.some((p) => p.id === id && isReady(p)) ? " (unavailable)" : ""}</option>
-              ))}
-            </select>
-            <input className="btn btn-secondary" type="text" aria-label="Model override" placeholder="Default model" value={model} maxLength={200} disabled={streaming}
-              style={{ width: 138 }} onChange={(e) => setModels((current) => ({ ...current, [provider]: e.target.value }))} />
+            <ModelChip provider={provider} providers={providers} model={model} effort={prefs.models[provider]?.effort} disabled={streaming}
+              setProvider={setSelected} setModel={(value) => setModels((current) => ({ ...current, [provider]: value }))} />
             {agent.trust === "yes" && agent.skills.length > 0 && (
               <select aria-label="Skill for this turn" className="btn btn-secondary" value={agent.skills.includes(skill) ? skill : ""} disabled={streaming} onChange={(e) => setSkill(e.target.value)}>
                 <option value="">No skill</option>

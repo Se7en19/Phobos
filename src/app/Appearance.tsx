@@ -36,7 +36,6 @@ const PREVIEWS: Record<ThemePref, ReactElement> = {
 };
 
 const row = (last = false) => ({ padding: "14px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, borderBottom: last ? undefined : "1px solid var(--border)" });
-const LATER = "Arrives in a later phase";
 
 function Label({ title, sub }: { title: string; sub: string }) {
   return (
@@ -83,16 +82,18 @@ export function Appearance() {
       <section className="card" style={{ overflow: "hidden" }}>
         <div style={row()}>
           <Label title="UI density" sub="Adjust spacing in sidebars, tables, and task cards." />
-          <div role="tablist" aria-label="UI density" className="segmented" title={LATER}>
-            <button role="tab" aria-selected="true" type="button" className="segmented-item">Comfortable</button>
-            <button role="tab" aria-selected="false" type="button" className="segmented-item" disabled>Compact</button>
+          <div role="tablist" aria-label="UI density" className="segmented">
+            {([["comfortable", "Comfortable"], ["compact", "Compact"]] as const).map(([id, text]) => (
+              <button key={id} role="tab" aria-selected={prefs.density === id} type="button" className="segmented-item" onClick={() => update({ density: id })}>{text}</button>
+            ))}
           </div>
         </div>
         <div style={row()}>
           <Label title="Sidebar position" sub="Dock the primary navigation panel left or right." />
-          <div role="tablist" aria-label="Sidebar position" className="segmented" title={LATER}>
-            <button role="tab" aria-selected="true" type="button" className="segmented-item">Left</button>
-            <button role="tab" aria-selected="false" type="button" className="segmented-item" disabled>Right</button>
+          <div role="tablist" aria-label="Sidebar position" className="segmented">
+            {([["left", "Left"], ["right", "Right"]] as const).map(([id, text]) => (
+              <button key={id} role="tab" aria-selected={prefs.sidebar === id} type="button" className="segmented-item" onClick={() => update({ sidebar: id })}>{text}</button>
+            ))}
           </div>
         </div>
         <div style={row(true)}>

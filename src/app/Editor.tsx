@@ -3,7 +3,10 @@ import { listFiles, readDocument, saveDocument, type FileEntry } from "../ipc";
 import { markSaved, type Workspace } from "../state/editor";
 import type { ChatState } from "../state/chat";
 import { providerColor, providerNames, type ProviderId } from "../ipc";
-import type { Project } from "../state/projects";
+import { tildePath, type Project } from "../state/projects";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { Mark } from "../ui/Mark";
+import { toast } from "../ui/toast";
 import { Icon } from "../ui/Icon";
 import { CodeEditor } from "./CodeEditor";
 import "../styles/editor.css";
@@ -97,7 +100,53 @@ function FileChat({ chat, file, provider, ask, stop, close }: { chat: ChatState;
   );
 }
 
-export default function Editor({ project, workspace, update, openProject, panels, setPanels, chat, ask, stop, branch, status }: {
+function Welcome({ project, recent, user, openProject, openRecent, openFile, goChat }: {
+  project: Project | null; recent: Project[]; user: string; openProject: () => void; openRecent: (p: Project) => void; openFile?: () => void; goChat: () => void;
+}) {
+  const faded = { fontSize: 12, fontWeight: 500, color: "var(--text-muted)", margin: "0 0 4px" } as const;
+  return (
+    <div className="scroll-area" style={{ padding: "32px 40px", display: "flex", justifyContent: "center", alignItems: "flex-start", flex: 1, minHeight: 0 }}>
+      <div style={{ width: "100%", maxWidth: 820, display: "flex", flexDirection: "column", gap: 32 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+          <Mark size={36} />
+          <div>
+            <h1 style={{ margin: 0, fontSize: 24, lineHeight: "30px", fontWeight: 600, letterSpacing: "-0.02em" }}>Phobos Editor</h1>
+            <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>Lightweight code workspace with integrated multi-agent terminals</p>
+          </div>
+        </div>
+        <div className="settings-grid-2" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 32 }}>
+          <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <h2 style={faded}>Start</h2>
+            {openFile && <button type="button" className="welcome-row" style={{ justifyContent: "flex-start" }} onClick={openFile}><Icon name="file-code" /><span>Open file…</span></button>}
+            <button type="button" className="welcome-row" style={{ justifyContent: "flex-start" }} onClick={openProject}><Icon name="folder-open" /><span>Open folder…</span></button>
+          </section>
+          <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <h2 style={faded}>Recent</h2>
+            {recent.length === 0 ? <span style={{ fontSize: 13, color: "var(--text-muted)", padding: "0 10px" }}>No projects yet</span> : recent.slice(0, 5).map((p) => (
+              <button key={p.path} type="button" className="welcome-row" disabled={p.path === project?.path} onClick={() => openRecent(p)}>
+                <span style={{ fontWeight: 500 }}>{p.name}</span>
+                <span className="font-mono" style={{ fontSize: 12, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{tildePath(p.path, user)}</span>
+              </button>
+            ))}
+          </section>
+        </div>
+        <section className="settings-grid-2" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, paddingTop: 24, borderTop: "1px solid var(--border)" }}>
+          <div className="card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}><Icon name="file-code" /><h3 style={{ margin: 0, fontSize: 14, fontWeight: 500 }}>Editor window</h3></div>
+            <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>Open code editor, file explorer, and integrated agent terminal.</p>
+          </div>
+          <button type="button" className="card action-card" style={{ flexDirection: "column", gap: 6 }} onClick={goChat}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}><Icon name="bot" /><h3 style={{ margin: 0, fontSize: 14, fontWeight: 500 }}>Agents window</h3></div>
+            <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>Switch to multi-provider chat and parallel sub-agent orchestration.</p>
+          </button>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+export default function Editor({ project, workspace, update, openProject, recent, user, openRecent, goChat, panels, setPanels, chat, ask, stop, branch, status }: {
+  recent: Project[]; user: string; openRecent: (p: Project) => void; goChat: () => void;
   project: Project | null;
   workspace: Workspace;
   update: (change: (workspace: Workspace) => Workspace) => void;
@@ -120,9 +169,9 @@ export default function Editor({ project, workspace, update, openProject, panels
   const current = workspace.files.find((file) => file.path === workspace.active);
 
   if (!project) return (
-    <div className="editor-welcome">
-      <h1>Open a project to edit files</h1>
-      <button type="button" className="btn btn-primary" onClick={openProject}>Open a project</button>
+    <div className="editor-workspace">
+      <div className="ide-body"><main className="editor-main"><Welcome project={null} recent={recent} user={user} openProject={openProject} openRecent={openRecent} goChat={goChat} /></main></div>
+      <footer className="statusbar"><span>no repository</span><span>{status}</span></footer>
     </div>
   );
   const path = project.path;
@@ -149,6 +198,7 @@ export default function Editor({ project, workspace, update, openProject, panels
     try {
       const revision = await saveDocument(path, current.path, { text: current.text, revision: current.revision });
       update((s) => markSaved(s, current.path, current.text, revision));
+      toast("Saved");
     } catch (reason) { setError(String(reason)); }
     finally { writing.current = false; setSaving(false); }
   }
@@ -188,6 +238,7 @@ export default function Editor({ project, workspace, update, openProject, panels
         <main className="editor-main">
           <div className="editor-tabs">
             <div role="tablist" aria-label="Open files" className="editor-files">
+              {!current && <div className="editor-tab" aria-selected="true"><button type="button" role="tab" aria-selected="true"><Icon name="file-code" size={14} /><span>Welcome</span></button></div>}
               {workspace.files.map((file) => (
                 <div className="editor-tab" key={file.path} aria-selected={file.path === workspace.active}>
                   <button type="button" role="tab" aria-selected={file.path === workspace.active} title={file.path} onClick={() => openDocument(file.path)}>
@@ -202,13 +253,17 @@ export default function Editor({ project, workspace, update, openProject, panels
           </div>
           {error && <div className="editor-error banner banner-error" role="alert">{error}</div>}
           <CodeEditor workspace={workspace} project={path} save={save} change={(filePath, text) => update((s) => ({ ...s, files: s.files.map((file) => file.path === filePath ? { ...file, text } : file) }))} />
-          {!current && <div className="editor-welcome"><h1>Select a file in the explorer</h1></div>}
+          {!current && <Welcome project={project} recent={recent} user={user} openProject={openProject} openRecent={openRecent} goChat={goChat}
+            openFile={() => void openDialog({ title: "Open file", defaultPath: path }).then((f) => {
+              if (typeof f !== "string" || !f.startsWith(`${path}/`)) { if (typeof f === "string") setError("Pick a file inside the project."); return; }
+              void openDocument(f.slice(path.length + 1));
+            })} />}
           {terminal && <Suspense fallback={<div className="terminal-panel" role="status">Loading terminal…</div>}><Terminal project={path} close={() => setTerminal(false)} /></Suspense>}
         </main>
         {panels.agent && <FileChat chat={chat} file={workspace.active} provider={lastProvider} ask={ask} stop={stop} close={() => setPanels((p) => ({ ...p, agent: false }))} />}
       </div>
       <footer className="statusbar">
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>{branch && <><Icon name="git-branch" size={12} />{branch}</>}</span>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Icon name="git-branch" size={12} />{branch ?? "no repository"}</span>
         <span>{status}</span>
       </footer>
     </div>

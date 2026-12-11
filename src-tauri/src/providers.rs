@@ -170,3 +170,38 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[derive(serde::Serialize)]
+pub struct AppInfo {
+    version: String,
+    arch: &'static str,
+    data_dir: String,
+    cache_dir: String,
+}
+
+#[tauri::command]
+pub fn app_info(app: tauri::AppHandle) -> Result<AppInfo, String> {
+    use tauri::Manager;
+    let path = app.path();
+    let show = |dir: Result<std::path::PathBuf, tauri::Error>| dir.map(|p| p.display().to_string()).map_err(|e| e.to_string());
+    Ok(AppInfo {
+        version: app.package_info().version.to_string(),
+        arch: std::env::consts::ARCH,
+        data_dir: show(path.app_data_dir())?,
+        cache_dir: show(path.app_cache_dir())?,
+    })
+}
+
+/// Abre en el gestor de archivos solo las carpetas propias de Phobos.
+#[tauri::command]
+pub fn open_app_folder(app: tauri::AppHandle, kind: String) -> Result<(), String> {
+    use tauri::Manager;
+    let path = app.path();
+    let dir = match kind.as_str() {
+        "data" => path.app_data_dir(),
+        "cache" => path.app_cache_dir(),
+        _ => return Err("Unknown folder".into()),
+    }.map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::process::Command::new("xdg-open").arg(&dir).spawn().map(|_| ()).map_err(|e| format!("Could not open the folder: {e}"))
+}

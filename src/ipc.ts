@@ -23,7 +23,7 @@ export const localUser = () => invoke<string>("local_user");
 export const providerColor = (id: ProviderId) => `var(--provider-${id})`;
 export const isReady = (p: ProviderStatus) => !!p.binary && p.chat_supported && p.signed_in !== false;
 
-export const startTurn = (a: { turnId: string; projectPath: string; provider: ProviderId; prompt: string; sessionId?: string; model?: string; autoEdit: boolean; trustedFingerprint?: string; skill?: string; graphAfterTurn: boolean; boardTask?: boolean }) =>
+export const startTurn = (a: { turnId: string; projectPath: string; provider: ProviderId; prompt: string; sessionId?: string; model?: string; effort?: string; autoEdit: boolean; trustedFingerprint?: string; skill?: string; graphAfterTurn: boolean; boardTask?: boolean }) =>
   invoke<void>("start_turn", a);
 export const stopTurn = (turnId: string) => invoke<void>("stop_turn", { turnId });
 export type ConfigFile = { file: string; content: string };
@@ -53,7 +53,11 @@ export const exportRules = (project: string, filename: "AGENTS.md" | "CLAUDE.md"
   invoke<void>("editor_export_rules", { project, filename, revision });
 export const saveDocument = (project: string, path: string, body: DiskDocument) => invoke<string>("editor_save", { project, path, ...body });
 
-export const startTerminal = (project: string, cols: number, rows: number) => invoke<number>("terminal_start", { project, cols, rows });
+export const startTerminal = (project: string, cols: number, rows: number, shell?: string) => invoke<number>("terminal_start", { project, cols, rows, shell: shell || null });
+export const terminalShells = () => invoke<string[]>("terminal_shells");
+export type AppInfo = { version: string; arch: string; data_dir: string; cache_dir: string };
+export const appInfo = () => invoke<AppInfo>("app_info");
+export const openAppFolder = (kind: "data" | "cache") => invoke<void>("open_app_folder", { kind });
 export const readTerminal = (id: number) => invoke<ArrayBuffer>("terminal_read", { id });
 export const writeTerminal = (id: number, data: string) => invoke<void>("terminal_write", { id, data });
 export const resizeTerminal = (id: number, cols: number, rows: number) => invoke<void>("terminal_resize", { id, cols, rows });

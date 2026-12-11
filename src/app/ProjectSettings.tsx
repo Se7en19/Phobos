@@ -1,3 +1,5 @@
+import { clock } from "../state/format";
+import { log, useLog } from "../state/log";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
@@ -25,7 +27,7 @@ function useAction() {
   return { busy, error, run };
 }
 
-function Section({ title, description, actions, wide, children }: { title: string; description: string; actions?: ReactNode; wide?: boolean; children: ReactNode }) {
+export function Section({ title, description, actions, wide, children }: { title: string; description: string; actions?: ReactNode; wide?: boolean; children: ReactNode }) {
   return (
     <div className="settings-content" style={wide ? { maxWidth: 1080 } : undefined}>
       <header style={{ paddingBottom: 16, borderBottom: "1px solid var(--border)", display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
@@ -40,7 +42,7 @@ function Section({ title, description, actions, wide, children }: { title: strin
   );
 }
 
-const NoProject = ({ what }: { what: string }) => <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>Open a project to manage its {what}.</p>;
+export const NoProject = ({ what }: { what: string }) => <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>Open a project to manage its {what}.</p>;
 const ErrorBanner = ({ error }: { error: string }) => error ? <p className="banner banner-error" role="alert" style={{ margin: 0 }}>{error}</p> : null;
 
 function Preview({ label, aside, children }: { label: string; aside: ReactNode; children: ReactNode }) {
@@ -357,7 +359,7 @@ export function SharedJsonSettings({ kind, project, exists, content, edit }: { k
   );
 }
 
-function Toggle({ label, hint, checked, onChange }: { label: string; hint: string; checked: boolean; onChange?: (v: boolean) => void }) {
+export function Toggle({ label, hint, checked, onChange }: { label: string; hint: string; checked: boolean; onChange?: (v: boolean) => void }) {
   return (
     <div style={{ padding: "14px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
       <div>
@@ -369,13 +371,14 @@ function Toggle({ label, hint, checked, onChange }: { label: string; hint: strin
   );
 }
 
-const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 
 export function ProjectGraph({ project }: { project: string | undefined }) {
   const [status, setStatus] = useState<GraphStatus | null>(null);
   const [auto, setAuto] = useState(() => project ? graphAfterTurn(project) : false);
   const { busy, error, run } = useAction();
   const [loadError, setLoadError] = useState("");
+  const lastLogged = useRef<number | undefined>(undefined);
+  const updates = useLog().filter((e) => e.text.startsWith("Graph updated")).slice(-5).reverse();
 
   useEffect(() => {
     if (!project) return;
@@ -384,7 +387,14 @@ export function ProjectGraph({ project }: { project: string | undefined }) {
     function reload() {
       const id = ++request;
       void graphStatus(project!).then((result) => {
-        if (current && request === id) { setStatus(result); setLoadError(""); }
+        if (current && request === id) {
+          const at = result.snapshot?.updated_at;
+          if (at && at !== lastLogged.current) {
+            if (lastLogged.current !== undefined) log("info", `Graph updated: ${result.snapshot!.nodes} nodes, ${result.snapshot!.edges} edges`);
+            lastLogged.current = at;
+          }
+          setStatus(result); setLoadError("");
+        }
       }, (reason) => { if (current && request === id) setLoadError(String(reason)); });
     }
     const off = listen("graph-updated", reload);
@@ -428,6 +438,19 @@ export function ProjectGraph({ project }: { project: string | undefined }) {
               </div>
             </section>
           ) : status?.available && !status.running && !problem && <p style={{ margin: 0, ...secondary }}>Update the graph to index this project.</p>}
+          {updates.length > 0 && (
+            <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <span style={{ fontSize: 13, fontWeight: 500 }}>Recent graph updates</span>
+              <div className="card" style={{ overflow: "hidden" }}>
+                {updates.map((u, i) => (
+                  <div key={u.ts} style={{ padding: "10px 16px", borderTop: i ? "1px solid var(--border)" : 0, display: "flex", justifyContent: "space-between", gap: 12, fontSize: 12 }}>
+                    <span className="font-mono" style={{ color: "var(--text-secondary)" }}>{u.text.replace("Graph updated: ", "")}</span>
+                    <span className="font-mono tabular-nums" style={{ color: "var(--text-muted)" }}>{clock(u.ts)}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
         </>
       ) : <NoProject what="graph" />}
     </Section>

@@ -13,6 +13,7 @@ import "monaco-editor/languages/definitions/shell/register.js";
 import "monaco-editor/languages/definitions/typescript/register.js";
 import "monaco-editor/languages/definitions/yaml/register.js";
 import type { Workspace } from "../state/editor";
+import { usePrefs } from "../state/prefs";
 
 let preparedWorker: Worker | undefined;
 globalThis.MonacoEnvironment = {
@@ -33,6 +34,7 @@ export function CodeEditor({ workspace, project, change, save }: {
   const instance = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const models = useRef(new Map<string, { model: monaco.editor.ITextModel; draftVersion?: number }>());
   const positions = useRef(new Map<string, monaco.editor.ICodeEditorViewState>());
+  const prefs = usePrefs();
   const actions = useRef({ save, change, active: workspace.active });
   actions.current = { save, change, active: workspace.active };
 
@@ -60,7 +62,7 @@ export function CodeEditor({ workspace, project, change, save }: {
     };
     setTheme();
     const editor = monaco.editor.create(host.current!, {
-      model: null, theme: "phobos", fontFamily: "JetBrains Mono, monospace", fontSize: 13, lineHeight: 20,
+      model: null, theme: "phobos", fontFamily: `"${prefs.editorFont}", monospace`, fontSize: prefs.fontSize, lineHeight: Math.round(prefs.fontSize * 1.55),
       automaticLayout: true, scrollBeyondLastLine: false, bracketPairColorization: { enabled: false }, ariaLabel: "Code editor", minimap: { enabled: true, renderCharacters: false },
     });
     instance.current = editor;
@@ -84,6 +86,10 @@ export function CodeEditor({ workspace, project, change, save }: {
       preparedWorker = undefined;
     };
   }, []);
+
+  useEffect(() => {
+    instance.current?.updateOptions({ fontFamily: `"${prefs.editorFont}", monospace`, fontSize: prefs.fontSize, lineHeight: Math.round(prefs.fontSize * 1.55) });
+  }, [prefs.editorFont, prefs.fontSize]);
 
   useEffect(() => {
     const editor = instance.current;

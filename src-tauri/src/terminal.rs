@@ -133,12 +133,24 @@ fn dimensions(cols: u16, rows: u16) -> PtySize {
     }
 }
 
+/// Shells instalados según /etc/shells (rutas absolutas existentes).
+fn installed_shells() -> Vec<String> {
+    std::fs::read_to_string("/etc/shells").unwrap_or_default().lines()
+        .map(str::trim).filter(|l| l.starts_with('/') && Path::new(l).is_file()).map(String::from).collect()
+}
+
+#[tauri::command]
+pub fn terminal_shells() -> Vec<String> {
+    installed_shells()
+}
+
 #[tauri::command]
 pub async fn terminal_start(
     terminals: State<'_, Arc<Terminals>>,
     project: String,
     cols: u16,
     rows: u16,
+    shell: Option<String>,
 ) -> Result<u64, String> {
     let terminals = Arc::clone(&terminals);
     tauri::async_runtime::spawn_blocking(move || {
@@ -146,8 +158,9 @@ pub async fn terminal_start(
         if sessions.len() >= 4 {
             return Err("Close an existing terminal before opening another".into());
         }
-        let shell = std::env::var_os("SHELL")
-            .filter(|s| Path::new(s).is_absolute())
+        // Solo shells de /etc/shells; cualquier otro valor cae al SHELL del sistema.
+        let shell = shell.filter(|s| installed_shells().contains(s)).map(Into::into)
+            .or_else(|| std::env::var_os("SHELL").filter(|s| Path::new(s).is_absolute()))
             .unwrap_or_else(|| "/bin/sh".into());
         let session = Session::open(
             Path::new(&project),

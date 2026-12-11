@@ -56,17 +56,3 @@ export function Settings({ page, setPage, back, children }: { page: SettingsPage
     </div>
   );
 }
-
-export function NotBuilt({ title }: { title: string }) {
-  return (
-    <div className="settings-content">
-      <header style={{ paddingBottom: 16, borderBottom: "1px solid var(--border)" }}>
-        <h1 style={{ margin: 0, fontSize: 20, lineHeight: "26px", fontWeight: 600, color: "var(--text-primary)" }}>{title}</h1>
-      </header>
-      <div className="empty-state">
-        <div className="empty-state-icon"><Icon name="settings" /></div>
-        <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>This section arrives in a later phase.</p>
-      </div>
-    </div>
-  );
-}

@@ -3,9 +3,9 @@ import { Icon } from "../ui/Icon";
 import { Menu } from "../ui/Menu";
 import { providerColor, type ProviderStatus } from "../ipc";
 import { tildePath } from "../state/projects";
+import { toast } from "../ui/toast";
 
 const mono = { fontSize: 12, color: "var(--text-muted)" } as const;
-const SOON = "Signing in from Phobos arrives in phase 3";
 
 function Status({ p }: { p: ProviderStatus }) {
   if (!p.binary) return <span style={{ fontSize: 12, color: "var(--on-error-subtle)" }}>Not installed</span>;
@@ -18,7 +18,7 @@ function Status({ p }: { p: ProviderStatus }) {
   );
 }
 
-function Card({ p, user, test, tested }: { p: ProviderStatus; user: string; test: () => void; tested?: string }) {
+function Card({ p, user, test, tested, signIn }: { p: ProviderStatus; user: string; test: () => void; tested?: string; signIn: () => void }) {
   return (
     <article className="conn-card">
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
@@ -37,11 +37,11 @@ function Card({ p, user, test, tested }: { p: ProviderStatus; user: string; test
         {!p.binary ? (
           <button type="button" className="btn btn-secondary" disabled title="Install it with your package manager, then rescan">Install CLI</button>
         ) : p.signed_in === false ? (
-          <button type="button" className="btn btn-primary" disabled title={SOON}>Sign in</button>
+          <button type="button" className="btn btn-primary" onClick={signIn}>Sign in</button>
         ) : (
           <Menu label="Manage" items={[
             { label: "Test connection", hint: tested ?? "CLI", onSelect: test },
-            { label: "Copy CLI path", onSelect: () => navigator.clipboard.writeText(p.binary!) },
+            { label: "Copy CLI path", onSelect: () => navigator.clipboard.writeText(p.binary!).then(() => toast("Copied", "ok", "copy"), () => toast("Could not copy", "error")) },
           ]} />
         )}
       </div>
@@ -61,7 +61,7 @@ function Skeleton() {
   );
 }
 
-export function Connections({ providers, user, rescan }: { providers: ProviderStatus[] | null; user: string; rescan: () => Promise<ProviderStatus[]> }) {
+export function Connections({ providers, user, rescan, signIn }: { providers: ProviderStatus[] | null; user: string; rescan: () => Promise<ProviderStatus[]>; signIn: () => void }) {
   const [tested, setTested] = useState<Record<string, string>>({});
   const found = providers?.filter((p) => p.binary) ?? [];
 
@@ -69,6 +69,7 @@ export function Connections({ providers, user, rescan }: { providers: ProviderSt
     const fresh = await rescan();
     const p = fresh.find((x) => x.id === id);
     setTested((t) => ({ ...t, [id]: p?.version ? `${p.check_ms}ms OK` : "Failed" }));
+    if (!p?.version) toast("Connection test failed", "error");
   }
 
   return (
@@ -94,7 +95,7 @@ export function Connections({ providers, user, rescan }: { providers: ProviderSt
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         {providers === null
           ? [0, 1, 2, 3].map((i) => <Skeleton key={i} />)
-          : providers.map((p) => <Card key={p.id} p={p} user={user} test={() => test(p.id)} tested={tested[p.id]} />)}
+          : providers.map((p) => <Card key={p.id} p={p} user={user} test={() => test(p.id)} tested={tested[p.id]} signIn={signIn} />)}
       </div>
     </div>
   );

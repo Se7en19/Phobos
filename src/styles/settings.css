@@ -1,0 +1,41 @@
+/* Páginas de Settings tomadas de Stitch (Overview, Models, Usage, Editor & Terminal). */
+.action-card {
+  border-radius: var(--radius-card); background: var(--surface-low); border: 1px solid var(--border);
+  padding: 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; text-align: left; cursor: pointer; color: inherit; font: inherit;
+}
+.action-card:hover { background: var(--surface-high); border-color: var(--border-strong); }
+.models-table, .kb-table { width: 100%; border-collapse: collapse; text-align: left; }
+.models-table th, .kb-table th { padding: 10px 16px; font-size: 12px; font-weight: 500; color: var(--text-muted); background: var(--surface); border-bottom: 1px solid var(--border); }
+.models-table td { padding: 12px 16px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.kb-table td { padding: 10px 16px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.models-table tr:last-child td, .kb-table tr:last-child td { border-bottom: 0; }
+.chart-grid { display: grid; grid-template-columns: 32px repeat(7, minmax(0, 1fr)); gap: 10px; align-items: end; }
+.bar-col { height: 140px; display: flex; flex-direction: column; justify-content: flex-end; gap: 1px; }
+.welcome-row { height: 32px; padding: 0 10px; border-radius: var(--radius-control); display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--text-primary); text-decoration: none; font-size: 13px; background: transparent; border: 0; width: 100%; font-family: inherit; cursor: pointer; text-align: left; }
+.welcome-row:hover { background: var(--surface-low); }
+.settings-footer { padding: 12px 40px; background: var(--surface); border-top: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; gap: 12px; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field > span { font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+.page-head { padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+.page-head h1 { margin: 0; font-size: 20px; line-height: 26px; font-weight: 600; color: var(--text-primary); }
+.page-head p { margin: 4px 0 0; font-size: 13px; color: var(--text-secondary); }
+.row-line { padding: 14px 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--border); }
+.row-line:last-child { border-bottom: 0; }
+@media (max-width: 720px) {
+  .settings-grid-4, .settings-grid-3, .settings-grid-2 { grid-template-columns: minmax(0, 1fr) !important; }
+}
+.settings-footer-inline { position: sticky; bottom: 0; margin: 8px 0 0; padding: 12px 16px; background: var(--surface); border-top: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+/* Densidad y posición de la barra lateral (Appearance). */
+[data-sidebar="right"] .app-shell:not(.settings-shell) { flex-direction: row-reverse; }
+[data-sidebar="right"] .sidebar, [data-sidebar="right"] .rail { border-right: 0; border-left: 1px solid var(--border); }
+[data-density="compact"] .nav-row { height: 28px; }
+[data-density="compact"] .task-card { padding: 10px; gap: 6px; }
+[data-density="compact"] .kanban-col { gap: 8px; }
+[data-density="compact"] .models-table td, [data-density="compact"] .kb-table td { padding-top: 6px; padding-bottom: 6px; }
+[data-density="compact"] .row-line { padding-top: 10px; padding-bottom: 10px; }
+.conn-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.settings-footer-inline { margin: 8px 0 -32px; padding: 12px 16px; border: 1px solid var(--border); border-radius: var(--radius-card); }
+
+.model-pop { position: fixed; inset: auto; margin: 0; width: 280px; padding: 12px; display: none; flex-direction: column; gap: 12px; background: var(--surface); color: var(--text-primary); border: 1px solid var(--border-strong); border-radius: var(--radius-card); }
+.model-pop:popover-open { display: flex; }

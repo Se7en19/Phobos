@@ -213,9 +213,14 @@ fn build_command(bin: std::path::PathBuf, project_path: &str, prompt: &str, sess
     cmd
 }
 
+/// Esfuerzo de razonamiento: solo valores conocidos del CLI; cualquier otro se ignora.
+fn effort_level<'a>(effort: Option<&'a str>, allowed: &[&str]) -> Option<&'a str> {
+    effort.filter(|level| allowed.contains(level))
+}
+
 fn build_provider_command(
     provider: ProviderId, bin: std::path::PathBuf, project_path: &str, prompt: &str,
-    session_id: Option<&str>, model: Option<&str>, auto_edit: bool, approved: Option<&ProjectConfig>,
+    session_id: Option<&str>, model: Option<&str>, effort: Option<&str>, auto_edit: bool, approved: Option<&ProjectConfig>,
     board_task: bool,
 ) -> Result<Command, String> {
     if session_id.is_some_and(|s| {
@@ -237,6 +242,7 @@ fn build_provider_command(
                 }
             }
             if let Some(model) = model { cmd.arg(format!("--model={model}")); }
+            if let Some(level) = effort_level(effort, &["low", "medium", "high", "xhigh", "max"]) { cmd.arg(format!("--effort={level}")); }
         }
         ProviderId::Codex => {
             cmd.args(["exec", "--config", "approval_policy=\"never\"", "--json", "--sandbox", "read-only", "--skip-git-repo-check"]);
@@ -244,6 +250,7 @@ fn build_provider_command(
                 mcp::configure(&mut cmd, provider, project_path, &config.mcp_servers()?);
             }
             if let Some(model) = model { cmd.arg(format!("--model={model}")); }
+            if let Some(level) = effort_level(effort, &["low", "medium", "high", "xhigh"]) { cmd.args(["--config", &format!("model_reasoning_effort=\"{level}\"")]); }
             if let Some(id) = session_id { cmd.args(["resume", id]); }
             cmd.args(["--", prompt]);
         }
@@ -289,6 +296,7 @@ pub async fn start_turn(
     prompt: String,
     session_id: Option<String>,
     model: Option<String>,
+    effort: Option<String>,
     auto_edit: bool,
     trusted_fingerprint: Option<String>,
     skill: Option<String>,
@@ -319,6 +327,7 @@ pub async fn start_turn(
         None
     };
     if provider == ProviderId::Opencode {
+        if let Some(reason) = opencode_project_code(std::path::Path::new(&project_path)) { return Err(reason); }
         let binary = bin.clone();
         let path = std::path::PathBuf::from(&project_path);
         let workspace = workspace.clone();
@@ -356,7 +365,7 @@ pub async fn start_turn(
         let config = read_config(&path);
         let trusted = config.is_trusted(trusted_fingerprint.as_deref());
         let prompt = apply_shared_rules(apply_skill(prompt, &config, trusted, skill.as_deref())?, &config, trusted);
-        let cmd = build_provider_command(provider, bin, &path, &prompt, session_id.as_deref(), model.as_deref(), auto_edit, trusted.then_some(&config), board_task)?;
+        let cmd = build_provider_command(provider, bin, &path, &prompt, session_id.as_deref(), model.as_deref(), effort.as_deref(), auto_edit, trusted.then_some(&config), board_task)?;
         if let Some((sandbox, project)) = workspace {
             return Ok(board_workspace_command(cmd, &sandbox, &project));
         }
@@ -495,6 +504,13 @@ fn apply_skill(prompt: String, config: &ProjectConfig, trusted: bool, skill: Opt
     Ok(format!("Use the selected project skill {name} from {}:\n{}\n\nUser request:\n{prompt}", skill.file, skill.content))
 }
 
+/// OpenCode carga plugins y servidores MCP del proyecto aunque OPENCODE_DISABLE_PROJECT_CONFIG=1
+/// (verificado en 1.19 y 2.3). Phobos no puede aislarlos ni revisarlos, así que no ejecuta OpenCode ahí.
+fn opencode_project_code(root: &std::path::Path) -> Option<String> {
+    [".opencode", "opencode.json", "opencode.jsonc"].into_iter().find(|name| root.join(name).symlink_metadata().is_ok())
+        .map(|name| format!("OpenCode would run code from {name} in this project, and Phobos cannot isolate it. Move {name} away or use another provider."))
+}
+
 fn read_config(path: &str) -> ProjectConfig {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
@@ -601,7 +617,7 @@ mod tests {
 
     #[test]
     fn provider_commands_keep_restricted_modes_when_resuming() {
-        let build = |provider| build_provider_command(provider, "cli".into(), ".", "--help", Some("sess_1"), None, true, None, false).unwrap();
+        let build = |provider| build_provider_command(provider, "cli".into(), ".", "--help", Some("sess_1"), None, None, true, None, false).unwrap();
         let args = |command: &Command| command.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
         let codex = args(&build(ProviderId::Codex));
         assert!(codex.windows(2).any(|w| w == ["--sandbox", "read-only"]));
@@ -622,7 +638,7 @@ mod tests {
         use std::path::Path;
         let args = |command: &Command| command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect::<Vec<_>>();
         for provider in [ProviderId::Claude, ProviderId::Opencode, ProviderId::Command] {
-            let native = build_provider_command(provider, "/fixture/cli".into(), "/project", "Review", None, None, false, None, true).unwrap();
+            let native = build_provider_command(provider, "/fixture/cli".into(), "/project", "Review", None, None, None, false, None, true).unwrap();
             let mode = if provider == ProviderId::Opencode { "--agent" } else { "--permission-mode" };
             assert!(args(&native).windows(2).any(|window| window == [mode, "plan"]));
             let wrapped = board_workspace_command(native, Path::new("/fixture/bwrap"), Path::new("/project"));
@@ -635,7 +651,7 @@ mod tests {
                     && value.is_some_and(|value| value == "1")));
             }
         }
-        let codex = build_provider_command(ProviderId::Codex, "/fixture/codex".into(), "/project", "Review", None, None, false, None, true).unwrap();
+        let codex = build_provider_command(ProviderId::Codex, "/fixture/codex".into(), "/project", "Review", None, None, None, false, None, true).unwrap();
         assert!(args(&codex).windows(2).any(|window| window == ["--sandbox", "read-only"]));
     }
 
@@ -651,7 +667,7 @@ mod tests {
         assert!(reviewed.problem.is_none());
         assert_eq!(reviewed.files[0].content, before);
         let build = |provider, config: &ProjectConfig, approved: Option<&str>| {
-            build_provider_command(provider, "cli".into(), project, "prompt", Some("session"), None, false, config.is_trusted(approved).then_some(config), false).unwrap()
+            build_provider_command(provider, "cli".into(), project, "prompt", Some("session"), None, None, false, config.is_trusted(approved).then_some(config), false).unwrap()
         };
         let approved = Some(reviewed.fingerprint.as_str());
         let codex = build(ProviderId::Codex, &reviewed, approved);
@@ -694,7 +710,7 @@ mod tests {
         assert_eq!(reviewed.content(hooks::PATH), Some(original));
         let settings = |provider, config: &ProjectConfig, approval| {
             let command = build_provider_command(
-                provider, "cli".into(), project, "fixture", None, None, false,
+                provider, "cli".into(), project, "fixture", None, None, None, false,
                 config.is_trusted(approval).then_some(config), false,
             ).unwrap();
             command.get_args().find_map(|arg| {
@@ -737,6 +753,26 @@ mod tests {
         assert!(matches!(ev2.last(), Some(AgentEvent::Done { ok: true, .. })), "{ev2:?}");
     }
 
+    #[test]
+    fn opencode_is_refused_where_the_project_ships_its_own_config() {
+        let dir = std::env::temp_dir().join(format!("phobos-oc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(opencode_project_code(&dir).is_none());
+        std::fs::create_dir_all(dir.join(".opencode/plugin")).unwrap();
+        assert!(opencode_project_code(&dir).unwrap().contains(".opencode"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn effort_reaches_claude_and_codex_only_when_known() {
+        let args = |p, e| build_provider_command(p, "cli".into(), ".", "hi", None, None, e, false, None, false).unwrap()
+            .get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        assert!(args(ProviderId::Claude, Some("high")).contains(&"--effort=high".into()));
+        assert!(args(ProviderId::Codex, Some("xhigh")).contains(&"model_reasoning_effort=\"xhigh\"".into()));
+        assert!(!args(ProviderId::Claude, Some("--dangerously-skip-permissions")).iter().any(|a| a.starts_with("--effort")));
+        assert!(!args(ProviderId::Codex, Some("max")).iter().any(|a| a.contains("reasoning")));
+    }
+
     /// Contra los CLIs reales: `PHOBOS_PROVIDER=codex cargo test -- --ignored real_provider` (codex, command u opencode).
     #[test]
     #[ignore]
@@ -745,7 +781,7 @@ mod tests {
         let provider: ProviderId = serde_json::from_value(serde_json::json!(id)).expect("provider id");
         let bin = provider.binary().expect("binary in PATH");
         let run = |session: Option<&str>, prompt: &str| {
-            let out = build_provider_command(provider, bin.clone(), ".", prompt, session, None, false, None, false).unwrap().output().expect("spawn");
+            let out = build_provider_command(provider, bin.clone(), ".", prompt, session, None, None, false, None, false).unwrap().output().expect("spawn");
             let events: Vec<_> = String::from_utf8_lossy(&out.stdout).lines().flat_map(|l| normalize_provider(provider, l)).collect();
             assert!(events.iter().any(|e| matches!(e, AgentEvent::Text { .. })), "{events:?}\n{}", String::from_utf8_lossy(&out.stderr));
             events

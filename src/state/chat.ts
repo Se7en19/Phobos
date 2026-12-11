@@ -12,7 +12,7 @@ export type Msg =
   | { role: "user"; text: string }
   | { role: "assistant"; provider: ProviderId; text: string; tools: Tool[]; status: "streaming" | "done" | "error"; error?: string; costUsd?: number; durationMs?: number };
 
-export type TurnRequest = { provider: ProviderId; prompt: string; model?: string; planPath?: string; skill?: string };
+export type TurnRequest = { provider: ProviderId; prompt: string; model?: string; effort?: string; planPath?: string; skill?: string };
 export type ChatState = { messages: Msg[]; sessionId?: string; turnId?: string; lastTurn?: TurnRequest };
 export const emptyChat: ChatState = { messages: [] };
 
