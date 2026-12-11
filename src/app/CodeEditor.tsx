@@ -42,7 +42,13 @@ export function CodeEditor({ workspace, project, change, save }: {
     const setTheme = () => {
       const css = getComputedStyle(html);
       monaco.editor.defineTheme("phobos", {
-        base: html.dataset.theme === "light" ? "vs" : "vs-dark", inherit: true, rules: [],
+        base: html.dataset.theme === "light" ? "vs" : "vs-dark", inherit: true,
+        // Colores de sintaxis de Stitch (--syntax-*); Monaco los quiere sin "#".
+        rules: [
+          { token: "keyword", foreground: css.getPropertyValue("--syntax-keyword").trim().slice(1) },
+          { token: "string", foreground: css.getPropertyValue("--syntax-string").trim().slice(1) },
+          { token: "type.identifier", foreground: css.getPropertyValue("--syntax-function").trim().slice(1) },
+        ],
         colors: {
           "editor.background": css.getPropertyValue("--bg").trim(),
           "editor.foreground": css.getPropertyValue("--text-primary").trim(),

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { detectProviders, gitBranch, localUser, openHooks, openMcp, openPlugins, openRules, openSkill, projectConfig, sharedHooksPath, sharedMcpPath, sharedPluginsPath, sharedRulesPath, sharedSkillsPath, type DiskDocument, type ProjectConfig, type ProviderStatus } from "./ipc";
+import { isReady, detectProviders, gitBranch, localUser, openHooks, openMcp, openPlugins, openRules, openSkill, projectConfig, sharedHooksPath, sharedMcpPath, sharedPluginsPath, sharedRulesPath, sharedSkillsPath, type DiskDocument, type ProjectConfig, type ProviderStatus } from "./ipc";
 import { loadPrefs } from "./state/prefs";
 import { loadCurrent, loadTrusted, trustProject, loadRecent, openProject, tildePath, type Project } from "./state/projects";
 import { useAgent } from "./state/useAgent";
@@ -10,6 +10,7 @@ import { emptyWorkspace, type Workspace } from "./state/editor";
 import { loadTasks, saveTasks, settleTasks, taskChatKey } from "./state/tasks";
 import { Splash } from "./app/Splash";
 import { Icon } from "./ui/Icon";
+import { Mark } from "./ui/Mark";
 import { Sidebar, type NavTarget } from "./app/Sidebar";
 import { Chat, NoProject } from "./app/Chat";
 import { TaskBoard } from "./app/TaskBoard";
@@ -19,6 +20,7 @@ import { Appearance } from "./app/Appearance";
 import { ProjectGraph, SharedJsonSettings, SharedRules, SharedSkills } from "./app/ProjectSettings";
 
 const Editor = lazy(() => import("./app/Editor"));
+type Panels = import("./app/Editor").Panels;
 
 export default function App() {
   const [splash, setSplash] = useState(() => !loadPrefs().reduceMotion);
@@ -29,6 +31,7 @@ export default function App() {
   const [workspaces, setWorkspaces] = useState<Record<string, Workspace>>({});
   const [taskBoard, setTaskBoard] = useState(false);
   const [composing, setComposing] = useState(false);
+  const [panels, setPanels] = useState<Panels>({ explorer: true, terminal: false, agent: true });
   const [tasks, setTasks] = useState(loadTasks);
   const lastSavedTasks = useRef(tasks);
   const [taskStorageError, setTaskStorageError] = useState(false);
@@ -166,8 +169,8 @@ export default function App() {
       </Settings>
       )}
     <div className="app-shell" style={nav === "settings" ? { display: "none" } : undefined}>
-      <Sidebar active={taskBoard ? "board" : nav} go={go} user={user} project={project} recent={recent} openRecent={(p) => use(p.path)}
-        collapsed={collapsed} setCollapsed={setCollapsed} overlay={overlay} setOverlay={setOverlay} />
+      {!showingEditor && <Sidebar active={taskBoard ? "board" : nav} go={go} user={user} project={project} recent={recent} openRecent={(p) => use(p.path)}
+        collapsed={collapsed} setCollapsed={setCollapsed} overlay={overlay} setOverlay={setOverlay} />}
       <div className="main-col">
         <header className="topbar">
           {taskBoard && project ? (
@@ -178,6 +181,7 @@ export default function App() {
             </div>
           ) : project ? (
             <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+              {showingEditor && <Mark />}
               <span className="font-mono" style={{ fontSize: 12, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{tildePath(project.path, user)}</span>
               {branch && <span className="font-mono" style={{ fontSize: 12, color: "var(--text-secondary)" }}>{branch}</span>}
             </div>
@@ -193,6 +197,15 @@ export default function App() {
             ))}
           </div>
           <div style={{ display: "flex", justifyContent: "flex-end" }}>
+            {showingEditor && project && (
+              <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
+                {([["explorer", "Toggle explorer", "panel-left"], ["terminal", "Toggle terminal", "terminal"], ["agent", "Toggle agent panel", "bot"]] as const).map(([key, label, icon]) => (
+                  <button key={key} type="button" aria-label={label} aria-pressed={panels[key]} className="btn btn-ghost btn-icon"
+                    style={{ width: 28, height: 28, ...(panels[key] ? { background: "var(--surface-high)", color: key === "agent" ? "var(--on-accent-subtle)" : "var(--text-primary)" } : {}) }}
+                    onClick={() => setPanels((p) => ({ ...p, [key]: !p[key] }))}><Icon name={icon} /></button>
+                ))}
+              </div>
+            )}
             {taskBoard && project && (
               <button type="button" className="btn btn-primary" onClick={() => setComposing(true)}><Icon name="plus" /><span>New task</span></button>
             )}
@@ -220,7 +233,11 @@ export default function App() {
               retry: (autoEdit) => project && agents.retry(project.path, autoEdit, storedFp) }} openRecent={(p) => use(p.path)} />}
         {editorOpened && <div className="editor-host" hidden={!showingEditor}>
           <Suspense fallback={<div className="editor-welcome" role="status">Loading editor…</div>}>
-            <Editor key={projectPath} project={project} workspace={workspace} update={updateWorkspace} openProject={pickFolder} />
+            <Editor key={projectPath} project={project} workspace={workspace} update={updateWorkspace} openProject={pickFolder}
+              panels={panels} setPanels={setPanels} chat={chat} branch={branch}
+              ask={(prompt) => project && agents.send(project.path, { provider: chat.lastTurn?.provider ?? "claude", prompt }, false, storedFp)}
+              stop={() => project && agents.stop(project.path)}
+              status={`${(chat.turnId ? 1 : 0) + projectTasks.filter((t) => t.status === "running").length} active agents · ${providers?.filter(isReady).length ?? 0} providers connected`} />
           </Suspense>
         </div>}
       </div>

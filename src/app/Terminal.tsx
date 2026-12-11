@@ -18,7 +18,7 @@ export default function TerminalPane({ project, close }: { project: string; clos
     const theme = () => {
       const styles = getComputedStyle(container);
       terminal.options.theme = {
-        background: styles.getPropertyValue("--surface").trim(),
+        background: styles.getPropertyValue("--bg").trim(),
         foreground: styles.getPropertyValue("--text-primary").trim(),
         cursor: styles.getPropertyValue("--accent").trim(),
       };
@@ -88,11 +88,15 @@ export default function TerminalPane({ project, close }: { project: string; clos
   }, [project]);
 
   return (
-    <section className="editor-terminal" aria-label="Integrated terminal">
-      <div className="editor-toolbar">
-        <span className="editor-toolbar-label"><Icon name="terminal" /> Terminal</span>
-        {status && <span className="editor-terminal-status" role="status">{status}</span>}
-        <button className="btn btn-ghost btn-icon" type="button" aria-label="Close terminal" onClick={close}><Icon name="x" /></button>
+    <section className="terminal-panel" aria-label="Integrated terminal">
+      <div className="panel-head">
+        <div role="tablist" aria-label="Terminal sessions" style={{ display: "flex", alignItems: "center", gap: 4, minWidth: 0 }}>
+          <button role="tab" aria-selected="true" type="button" className="btn" style={{ height: 26, padding: "0 10px", background: "var(--bg)", color: "var(--text-primary)", borderColor: "var(--border)" }}>
+            <Icon name="terminal" size={14} /><span className="font-mono" style={{ fontSize: 12 }}>{project.slice(project.lastIndexOf("/") + 1)}</span>
+          </button>
+          {status && <span className="editor-terminal-status" role="status">{status}</span>}
+        </div>
+        <button className="btn btn-ghost btn-icon" style={{ width: 26, height: 26 }} type="button" aria-label="Close terminal" onClick={close}><Icon name="x" size={14} /></button>
       </div>
       <div className="terminal-screen" ref={host} />
     </section>
