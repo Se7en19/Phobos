@@ -95,8 +95,12 @@ fn build_command(bin: std::path::PathBuf, project_path: &str, prompt: &str, sess
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     // Proyecto sin confiar: se ignoran sus settings.json (hooks, permisos y MCP los puede traer un repo ajeno).
+    // Proyecto sin confiar: se ignoran sus settings.json y su .mcp.json (hooks, permisos y servidores
+    // que puede traer un repo ajeno), y no se deja que el agente los plante para cuando se confíe.
+    // ponytail: --strict-mcp-config también apaga tus MCP de usuario aquí; pasar --mcp-config con ellos si se extrañan
     if !trusted {
-        cmd.args(["--setting-sources", "user"]);
+        cmd.args(["--setting-sources", "user", "--strict-mcp-config"]);
+        cmd.args(["--disallowedTools", "Edit(.claude/**)", "Write(.claude/**)", "Edit(.mcp.json)", "Write(.mcp.json)"]);
     }
     if let Some(s) = session_id.filter(|s| !s.is_empty()) {
         cmd.args(["--resume", s]);
@@ -182,8 +186,11 @@ mod tests {
     #[test]
     fn untrusted_project_loads_only_user_settings() {
         let args = |t| build_command("claude".into(), ".", "x", None, false, t).get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
-        assert!(args(false).windows(2).any(|w| w == ["--setting-sources", "user"]));
-        assert!(!args(true).contains(&"--setting-sources".to_string()));
+        let untrusted = args(false);
+        assert!(untrusted.windows(2).any(|w| w == ["--setting-sources", "user"]));
+        assert!(untrusted.contains(&"--strict-mcp-config".to_string()));
+        assert!(untrusted.contains(&"Write(.mcp.json)".to_string()));
+        assert!(!args(true).iter().any(|a| a == "--setting-sources" || a == "--strict-mcp-config" || a == "--disallowedTools"));
     }
 
     #[test]
