@@ -505,10 +505,21 @@ fn apply_skill(prompt: String, config: &ProjectConfig, trusted: bool, skill: Opt
 }
 
 /// OpenCode carga plugins y servidores MCP del proyecto aunque OPENCODE_DISABLE_PROJECT_CONFIG=1
-/// (verificado en 1.19 y 2.3). Phobos no puede aislarlos ni revisarlos, así que no ejecuta OpenCode ahí.
+/// (verificado en 1.19 y 2.3), y los busca también en los directorios padre hasta la raíz del repositorio git.
+/// Phobos no puede aislarlos ni revisarlos, así que no ejecuta OpenCode donde existan.
 fn opencode_project_code(root: &std::path::Path) -> Option<String> {
-    [".opencode", "opencode.json", "opencode.jsonc"].into_iter().find(|name| root.join(name).symlink_metadata().is_ok())
-        .map(|name| format!("OpenCode would run code from {name} in this project, and Phobos cannot isolate it. Move {name} away or use another provider."))
+    let root = root.canonicalize().ok()?;
+    let mut dirs = vec![];
+    // Sin repositorio git, OpenCode no sube más allá del propio proyecto.
+    let top = root.ancestors().find(|dir| dir.join(".git").exists()).unwrap_or(&root);
+    for dir in root.ancestors() {
+        dirs.push(dir);
+        if dir == top { break; }
+    }
+    dirs.into_iter().find_map(|dir| {
+        [".opencode", "opencode.json", "opencode.jsonc"].into_iter().find(|name| dir.join(name).symlink_metadata().is_ok())
+            .map(|name| format!("OpenCode would run code from {} in this project, and Phobos cannot isolate it. Move {name} away or use another provider.", dir.join(name).display()))
+    })
 }
 
 fn read_config(path: &str) -> ProjectConfig {
@@ -760,6 +771,13 @@ mod tests {
         assert!(opencode_project_code(&dir).is_none());
         std::fs::create_dir_all(dir.join(".opencode/plugin")).unwrap();
         assert!(opencode_project_code(&dir).unwrap().contains(".opencode"));
+        // También en un directorio padre dentro del mismo repositorio git.
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(repo.join("app")).unwrap();
+        assert!(opencode_project_code(&repo.join("app")).is_none());
+        std::fs::write(repo.join("opencode.json"), "{}").unwrap();
+        assert!(opencode_project_code(&repo.join("app")).unwrap().contains("opencode.json"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
