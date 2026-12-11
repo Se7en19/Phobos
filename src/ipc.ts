@@ -21,5 +21,5 @@ export const startTurn = (a: { turnId: string; projectPath: string; prompt: stri
   invoke<void>("start_turn", a);
 export const stopTurn = (turnId: string) => invoke<void>("stop_turn", { turnId });
 export type ConfigFile = { file: string; content: string };
-export type ProjectConfig = { files: ConfigFile[]; fingerprint: string };
+export type ProjectConfig = { files: ConfigFile[]; fingerprint: string; problem: string | null };
 export const projectConfig = (path: string) => invoke<ProjectConfig>("project_config", { path });

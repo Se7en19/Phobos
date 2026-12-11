@@ -109,7 +109,7 @@ fn build_command(bin: std::path::PathBuf, project_path: &str, prompt: &str, sess
 }
 
 #[tauri::command]
-pub fn start_turn(
+pub async fn start_turn(
     app: AppHandle,
     turns: State<'_, Turns>,
     turn_id: String,
@@ -119,7 +119,11 @@ pub fn start_turn(
     auto_edit: bool,
     trusted_fingerprint: Option<String>,
 ) -> Result<(), String> {
-    let trusted = trusted_fingerprint.is_some_and(|f| f == project_config(project_path.clone()).fingerprint);
+    let current = {
+        let p = project_path.clone();
+        tauri::async_runtime::spawn_blocking(move || read_config(&p).fingerprint).await.unwrap_or_default()
+    };
+    let trusted = !current.is_empty() && trusted_fingerprint.is_some_and(|f| f == current);
     let bin = crate::providers::find_in_path("claude").ok_or("Claude Code is not installed")?;
     let mut cmd = build_command(bin, &project_path, &prompt, session_id.as_deref(), auto_edit, trusted);
     let mut child = cmd.spawn().map_err(|e| format!("Could not start Claude Code: {e}"))?;
@@ -164,27 +168,54 @@ pub struct ConfigFile {
 pub struct ProjectConfig {
     files: Vec<ConfigFile>,
     /// SHA-256 de lo que "Trust project" activa; si cambia, la confianza ya no vale.
+    /// Vacía cuando algún archivo no se puede revisar entero: no se puede confiar.
     fingerprint: String,
+    problem: Option<String>,
 }
 
 const CONFIG_FILES: &[&str] = &[".claude/settings.json", ".claude/settings.local.json", ".mcp.json"];
+const CONFIG_MAX: u64 = 256 * 1024;
+
+fn read_config(path: &str) -> ProjectConfig {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    let mut files = vec![];
+    for f in CONFIG_FILES {
+        let full = std::path::Path::new(path).join(f);
+        let meta = match std::fs::symlink_metadata(&full) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return blocked(files, format!("{f} cannot be read: {e}")),
+        };
+        if !meta.file_type().is_file() {
+            return blocked(files, format!("{f} is a symlink or not a regular file"));
+        }
+        let mut bytes = vec![];
+        let read = std::fs::File::open(&full).and_then(|fh| fh.take(CONFIG_MAX + 1).read_to_end(&mut bytes));
+        if let Err(e) = read {
+            return blocked(files, format!("{f} cannot be read: {e}"));
+        }
+        if bytes.len() as u64 > CONFIG_MAX {
+            return blocked(files, format!("{f} is larger than {} KB and cannot be reviewed", CONFIG_MAX / 1024));
+        }
+        h.update(f.as_bytes());
+        h.update((bytes.len() as u64).to_le_bytes());
+        h.update(&bytes);
+        files.push(ConfigFile { file: f.to_string(), content: String::from_utf8_lossy(&bytes).into_owned() });
+    }
+    ProjectConfig { files, fingerprint: format!("{:x}", h.finalize()), problem: None }
+}
+
+fn blocked(files: Vec<ConfigFile>, problem: String) -> ProjectConfig {
+    ProjectConfig { files, fingerprint: String::new(), problem: Some(problem) }
+}
 
 /// Los archivos que "Trust project" activará, completos, para revisarlos antes de confiar.
 #[tauri::command]
-pub fn project_config(path: String) -> ProjectConfig {
-    use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
-    let files: Vec<ConfigFile> = CONFIG_FILES
-        .iter()
-        .filter_map(|f| {
-            let bytes = std::fs::read(std::path::Path::new(&path).join(f)).ok()?;
-            h.update(f.as_bytes());
-            h.update((bytes.len() as u64).to_le_bytes());
-            h.update(&bytes);
-            Some(ConfigFile { file: f.to_string(), content: String::from_utf8_lossy(&bytes).into_owned() })
-        })
-        .collect();
-    ProjectConfig { files, fingerprint: format!("{:x}", h.finalize()) }
+pub async fn project_config(path: String) -> ProjectConfig {
+    tauri::async_runtime::spawn_blocking(move || read_config(&path))
+        .await
+        .unwrap_or_else(|_| blocked(vec![], "Could not read the project configuration".into()))
 }
 
 #[tauri::command]
@@ -223,14 +254,29 @@ mod tests {
         std::fs::create_dir_all(dir.join(".claude")).unwrap();
         std::fs::write(dir.join(".mcp.json"), "{\"mcpServers\":{}}").unwrap();
         let path: String = dir.to_string_lossy().into();
-        let got = project_config(path.clone());
+        let got = read_config(&path);
         assert_eq!(got.files, vec![ConfigFile { file: ".mcp.json".into(), content: "{\"mcpServers\":{}}".into() }]);
         // cualquier cambio (incluido un archivo nuevo) cambia la huella
         std::fs::write(dir.join(".claude/settings.json"), "{}").unwrap();
-        assert_ne!(project_config(path.clone()).fingerprint, got.fingerprint);
+        assert_ne!(read_config(&path).fingerprint, got.fingerprint);
         std::fs::write(dir.join(".mcp.json"), " {\"mcpServers\":{}}").unwrap();
-        let again = project_config(path.clone()).fingerprint;
-        assert_eq!(again, project_config(path).fingerprint);
+        let again = read_config(&path).fingerprint;
+        assert_eq!(again, read_config(&path).fingerprint);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn symlinks_and_oversized_files_block_trust() {
+        let dir = std::env::temp_dir().join(format!("phobos-blk-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path: String = dir.to_string_lossy().into();
+        std::os::unix::fs::symlink("/etc/hostname", dir.join(".mcp.json")).unwrap();
+        let c = read_config(&path);
+        assert!(c.fingerprint.is_empty() && c.problem.is_some());
+        std::fs::remove_file(dir.join(".mcp.json")).unwrap();
+        std::fs::write(dir.join(".mcp.json"), vec![b' '; CONFIG_MAX as usize + 1]).unwrap();
+        let c = read_config(&path);
+        assert!(c.fingerprint.is_empty() && c.problem.is_some() && c.files.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

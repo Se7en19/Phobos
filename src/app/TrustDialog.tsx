@@ -10,7 +10,7 @@ export function TrustDialog({ path, onTrust, onClose }: { path: string; onTrust:
 
   useEffect(() => {
     ref.current?.showModal();
-    projectConfig(path).then(setConfig, () => setConfig({ files: [], fingerprint: "" }));
+    projectConfig(path).then(setConfig, () => setConfig({ files: [], fingerprint: "", problem: "Could not read the project configuration" }));
   }, [path]);
 
   return (
@@ -23,9 +23,10 @@ export function TrustDialog({ path, onTrust, onClose }: { path: string; onTrust:
         <p style={{ margin: 0 }}>
           Claude will load this project's settings, hooks and MCP servers. Hooks and servers run commands on your machine. Only trust repositories you know.
         </p>
+        {config?.problem && <div className="banner banner-error" role="alert" style={{ fontSize: 12 }}>{config.problem}. This project cannot be trusted until that is fixed.</div>}
         {files === null ? (
           <span className="skeleton skeleton-line" style={{ width: 200 }} />
-        ) : files.length === 0 ? (
+        ) : files.length === 0 && !config?.problem ? (
           <p style={{ margin: 0, color: "var(--text-primary)" }}>This project has no Claude settings or MCP config right now.</p>
         ) : (
           files.map((f) => (
