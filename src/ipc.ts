@@ -20,3 +20,5 @@ export const isReady = (p: ProviderStatus) => !!p.binary && p.signed_in !== fals
 export const startTurn = (a: { turnId: string; projectPath: string; prompt: string; sessionId?: string; autoEdit: boolean; trusted: boolean }) =>
   invoke<void>("start_turn", a);
 export const stopTurn = (turnId: string) => invoke<void>("stop_turn", { turnId });
+export type ConfigFile = { file: string; content: string };
+export const projectConfig = (path: string) => invoke<ConfigFile[]>("project_config", { path });

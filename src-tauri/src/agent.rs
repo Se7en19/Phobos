@@ -89,7 +89,7 @@ fn permission_mode(auto_edit: bool) -> &'static str {
 fn build_command(bin: std::path::PathBuf, project_path: &str, prompt: &str, session_id: Option<&str>, auto_edit: bool, trusted: bool) -> Command {
     let mut cmd = Command::new(bin);
     cmd.args(["-p", prompt, "--output-format", "stream-json", "--include-partial-messages", "--verbose"])
-        .args(["--permission-mode", permission_mode(auto_edit)])
+        .args(["--permission-mode", permission_mode(auto_edit && trusted)])
         .current_dir(project_path)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -153,6 +153,32 @@ pub fn start_turn(
     Ok(())
 }
 
+#[derive(Serialize, Debug, PartialEq)]
+pub struct ConfigFile {
+    file: String,
+    content: String,
+}
+
+const CONFIG_FILES: &[&str] = &[".claude/settings.json", ".claude/settings.local.json", ".mcp.json"];
+const CONFIG_MAX: usize = 20_000;
+
+/// Los archivos que "Trust project" activará, para mostrarlos antes de confiar.
+#[tauri::command]
+pub fn project_config(path: String) -> Vec<ConfigFile> {
+    CONFIG_FILES
+        .iter()
+        .filter_map(|f| {
+            let mut content = std::fs::read_to_string(std::path::Path::new(&path).join(f)).ok()?;
+            if content.len() > CONFIG_MAX {
+                let cut = (0..=CONFIG_MAX).rev().find(|&i| content.is_char_boundary(i)).unwrap_or(0);
+                content.truncate(cut);
+                content.push_str("\n… (truncated)");
+            }
+            Some(ConfigFile { file: f.to_string(), content })
+        })
+        .collect()
+}
+
 #[tauri::command]
 pub fn stop_turn(turns: State<'_, Turns>, turn_id: String) {
     if let Some(c) = turns.0.lock().unwrap().get(&turn_id) {
@@ -181,6 +207,16 @@ mod tests {
         let out2 = build_command(bin, ".", "¿Qué palabra dijiste? Una sola palabra", Some(&sid), false, false).args(["--model", "haiku"]).output().unwrap();
         let ev2: Vec<_> = String::from_utf8_lossy(&out2.stdout).lines().flat_map(normalize).collect();
         assert!(matches!(ev2.last(), Some(AgentEvent::Done { ok: true, .. })), "{ev2:?}");
+    }
+
+    #[test]
+    fn project_config_lists_existing_files_only() {
+        let dir = std::env::temp_dir().join(format!("phobos-cfg-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".claude")).unwrap();
+        std::fs::write(dir.join(".mcp.json"), "{\"mcpServers\":{}}").unwrap();
+        let got = project_config(dir.to_string_lossy().into());
+        assert_eq!(got, vec![ConfigFile { file: ".mcp.json".into(), content: "{\"mcpServers\":{}}".into() }]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

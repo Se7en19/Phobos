@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../ui/Icon";
+import { TrustDialog } from "./TrustDialog";
 import { Mark } from "../ui/Mark";
 import { providerColor, isReady, type ProviderStatus } from "../ipc";
 import { timeAgo, tildePath, type Project } from "../state/projects";
@@ -112,6 +113,7 @@ function Conversation({ agent, autoEdit }: { agent: Agent; autoEdit: boolean }) 
 
 function Composer({ project, providers, agent, autoEdit, setAutoEdit }: { project: Project; providers: ProviderStatus[] | null; agent: Agent; autoEdit: boolean; setAutoEdit: (v: boolean) => void }) {
   const [text, setText] = useState("");
+  const [askTrust, setAskTrust] = useState(false);
   const claude = claudeOf(providers);
   const ready = !!claude && isReady(claude);
   const streaming = !!agent.chat.turnId;
@@ -123,7 +125,7 @@ function Composer({ project, providers, agent, autoEdit, setAutoEdit }: { projec
 
   function submit() {
     if (!canSend) return;
-    agent.send(text.trim(), autoEdit);
+    agent.send(text.trim(), autoEdit && agent.trusted);
     setText("");
   }
 
@@ -137,9 +139,10 @@ function Composer({ project, providers, agent, autoEdit, setAutoEdit }: { projec
               Claude runs with your user settings only. A repo can ship hooks and permissions that run commands; trust this one to load them.
             </div>
           </div>
-          <button type="button" className="btn btn-secondary" style={{ height: 28, padding: "0 10px", flexShrink: 0 }} onClick={agent.trust}>Trust project</button>
+          <button type="button" className="btn btn-secondary" style={{ height: 28, padding: "0 10px", flexShrink: 0 }} onClick={() => setAskTrust(true)}>Trust project</button>
         </div>
       )}
+      {askTrust && <TrustDialog path={project.path} onTrust={agent.trust} onClose={() => setAskTrust(false)} />}
       <div className="chat-col composer">
         <div className="composer-env">
           <span>Workspace <span className="font-mono" style={{ color: "var(--text-primary)", marginLeft: 6 }}>{project.name}</span></span>
@@ -154,10 +157,10 @@ function Composer({ project, providers, agent, autoEdit, setAutoEdit }: { projec
         <div className="composer-bar">
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <button type="button" aria-label="Attach" className="btn btn-secondary btn-icon" disabled title="Attachments arrive in a later phase"><Icon name="plus" /></button>
-            <button type="button" className="btn btn-secondary" aria-pressed={autoEdit} disabled={streaming}
-              title={autoEdit ? "Claude edits files without asking" : "Claude asks before editing; in this mode it can only read until a prompt is supported"}
+            <button type="button" className="btn btn-secondary" aria-pressed={autoEdit && agent.trusted} disabled={streaming || !agent.trusted}
+              title={!agent.trusted ? "Trust the project to allow Auto-edit" : autoEdit ? "Claude edits files without asking" : "Claude asks before editing; in this mode it can only read until a prompt is supported"}
               onClick={() => setAutoEdit(!autoEdit)}>
-              {autoEdit ? "Auto-edit" : "Ask for approval"}
+              {autoEdit && agent.trusted ? "Auto-edit" : "Ask for approval"}
             </button>
             <button type="button" className="btn btn-secondary" disabled title="More providers arrive in phase 4">
               <span className="dot-6" style={{ background: claude && ready ? providerColor("claude") : "var(--text-muted)" }} />

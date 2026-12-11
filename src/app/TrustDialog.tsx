@@ -1,0 +1,44 @@
+import { useEffect, useRef, useState } from "react";
+import { Icon } from "../ui/Icon";
+import { projectConfig, type ConfigFile } from "../ipc";
+
+// Confiar carga hooks, permisos y servidores MCP del repo: se muestran antes de aceptar.
+export function TrustDialog({ path, onTrust, onClose }: { path: string; onTrust: () => void; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [files, setFiles] = useState<ConfigFile[] | null>(null);
+
+  useEffect(() => {
+    ref.current?.showModal();
+    projectConfig(path).then(setFiles, () => setFiles([]));
+  }, [path]);
+
+  return (
+    <dialog ref={ref} className="dialog trust-dialog" aria-labelledby="dlg-trust" onClose={onClose}>
+      <div className="dialog-head">
+        <span id="dlg-trust" style={{ fontSize: 14, fontWeight: 600 }}>Trust this project</span>
+        <button type="button" aria-label="Close" className="btn btn-ghost btn-icon" onClick={() => ref.current?.close()}><Icon name="x" /></button>
+      </div>
+      <div className="dialog-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <p style={{ margin: 0 }}>
+          Claude will load this project's settings, hooks and MCP servers. Hooks and servers run commands on your machine. Only trust repositories you know.
+        </p>
+        {files === null ? (
+          <span className="skeleton skeleton-line" style={{ width: 200 }} />
+        ) : files.length === 0 ? (
+          <p style={{ margin: 0, color: "var(--text-primary)" }}>This project has no Claude settings or MCP config right now.</p>
+        ) : (
+          files.map((f) => (
+            <section key={f.file} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <span className="font-mono" style={{ fontSize: 12, color: "var(--text-primary)" }}>{f.file}</span>
+              <pre className="font-mono trust-code">{f.content}</pre>
+            </section>
+          ))
+        )}
+      </div>
+      <div className="dialog-foot">
+        <button type="button" className="btn btn-secondary" onClick={() => ref.current?.close()}>Cancel</button>
+        <button type="button" className="btn btn-primary" disabled={files === null} onClick={() => { onTrust(); ref.current?.close(); }}>Trust project</button>
+      </div>
+    </dialog>
+  );
+}
