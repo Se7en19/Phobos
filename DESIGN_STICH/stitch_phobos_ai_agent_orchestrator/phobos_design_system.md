@@ -184,3 +184,30 @@ motion:
 - `components/card.html` — Sub-agent cards, provider cards, and Kanban task cards (`12px` radius).
 - `components/badge.html` — Neutral status indicators and compatibility text badges (`Exact`, `Emulated`, `Not available`).
 - `components/keycap.html` — Keyboard shortcut keycaps (`<kbd>`).
+- `components/banner.html` — Informational, warning (disconnected provider), and error (failed turn) inline banners.
+- `components/toast.html` — Transient feedback toasts (`Saved`, `Copied`, `Connection test failed`).
+- `components/empty-state.html` — Empty project and empty Kanban column states.
+- `components/dialog.html` — Destructive confirmation modals (`Reset settings`, `Disconnect`).
+- `components/skeleton.html` — Loading placeholders for recent list, connections list, and usage chart.
+
+## Light Theme
+
+Defined under `:root[data-theme="light"]` using identical CSS custom property names:
+
+- **Surfaces**: Cold off-white steps `#F6F7F9` (`--bg`), `#EFF1F5` (`--surface`), `#FFFFFF` (`--surface-low`), `#E5E8EE` (`--surface-high`), `#D9DEE7` (`--surface-highest`).
+- **Text & Hairline Borders**: `#141820` (`--text-primary`), `#434B5C` (`--text-secondary`), `#5C6578` (`--text-muted`); hairline borders `rgba(20, 24, 32, 0.09)` and `rgba(20, 24, 32, 0.16)` with zero drop shadows.
+- **Accent**: `#B2441E` (`--accent`) with `#FFFFFF` (`--on-accent`) yielding 6.0:1 contrast.
+- **Provider Hues (same hue angles, tuned for light ground)**: Codex `#4E7A1F` (95°), OpenCode `#147A68` (175°), Claude Code `#2D54C4` (235°), Command Code `#B8336A` (335°).
+
+## Responsive Breakpoints
+
+- **1920x1080**: Chat column and Settings content remain capped at `760px`; `Chat | Editor` segmented control stays centered in the top bar.
+- **1440x900**: Default desktop workspace layout (`280px` sidebar, `240px` Settings nav).
+- **1180px and below**: Sidebar collapses to a `56px` icon rail with hover tooltips and overlay Recent list; Editor minimap hides and agent chat becomes a collapsible drawer; Settings nav collapses into a top section `<select>` menu; Kanban columns scroll horizontally with `scroll-snap-type: x mandatory`.
+- **960x600**: Minimum supported desktop window frame.
+
+## Assets & Specimens
+
+- `icons.html` — Full 30-icon inline SVG set (`24x24` viewBox, `1.5` stroke, `currentColor`, `16px`).
+- `typography.html` — Type scale, weights (`400`, `500`, `600`), `tabular-nums`, and monospace syntax specimen.
+- `mark.svg` / `mark-16.svg` — Standalone Phobos orbital mark and 16px favicon.

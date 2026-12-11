@@ -1,0 +1,18 @@
+// Comandos del núcleo Rust (src-tauri/src/providers.rs).
+import { invoke } from "@tauri-apps/api/core";
+
+export type ProviderStatus = {
+  id: "codex" | "claude" | "opencode" | "command";
+  name: string;
+  binary: string | null;
+  version: string | null;
+  signed_in: boolean | null;
+  check_ms: number;
+};
+
+export const detectProviders = () => invoke<ProviderStatus[]>("detect_providers");
+export const gitBranch = (path: string) => invoke<string | null>("git_branch", { path });
+export const localUser = () => invoke<string>("local_user");
+
+export const providerColor = (id: ProviderStatus["id"]) => `var(--provider-${id})`;
+export const isReady = (p: ProviderStatus) => !!p.binary && p.signed_in !== false;
