@@ -116,7 +116,7 @@ export function Sidebar(p: Props) {
             <Mark />
           </button>
           <div style={{ width: 24, height: 1, background: "var(--border)", margin: "2px 0" }} />
-          {NAV.slice(0, 4).map(([t, label, icon]) => (
+          {NAV.map(([t, label, icon]) => (
             <button key={t} type="button" title={label} aria-label={label} className={`rail-btn${p.active === t ? " is-active" : ""}`} onClick={() => go(t)}>
               <Icon name={icon} />
             </button>

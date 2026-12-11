@@ -40,4 +40,9 @@
 .editor-terminal-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); font-size: 12px; }
 .terminal-screen { flex: 1; min-width: 0; min-height: 0; padding: 8px 12px; background: var(--bg); }
 .terminal-screen > .xterm { height: 100%; }
-@media (max-width: 1180px) { .agent-panel { width: 300px; } .explorer-panel { width: 200px; } }
+.ide-body { position: relative; }
+/* Stitch 960: el panel del agente es un cajón sobre el editor */
+@media (max-width: 1180px) {
+  .explorer-panel { width: 180px; }
+  .agent-panel { position: absolute; inset-block: 0; inset-inline-end: 0; z-index: 5; box-shadow: var(--shadow-overlay, 0 8px 24px rgb(0 0 0 / 0.35)); }
+}

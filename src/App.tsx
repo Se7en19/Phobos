@@ -31,7 +31,7 @@ export default function App() {
   const [workspaces, setWorkspaces] = useState<Record<string, Workspace>>({});
   const [taskBoard, setTaskBoard] = useState(false);
   const [composing, setComposing] = useState(false);
-  const [panels, setPanels] = useState<Panels>({ explorer: true, terminal: false, agent: true });
+  const [panels, setPanels] = useState<Panels>(() => ({ explorer: true, terminal: false, agent: window.innerWidth >= 1180 }));
   const [tasks, setTasks] = useState(loadTasks);
   const lastSavedTasks = useRef(tasks);
   const [taskStorageError, setTaskStorageError] = useState(false);

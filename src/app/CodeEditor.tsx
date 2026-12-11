@@ -61,7 +61,7 @@ export function CodeEditor({ workspace, project, change, save }: {
     setTheme();
     const editor = monaco.editor.create(host.current!, {
       model: null, theme: "phobos", fontFamily: "JetBrains Mono, monospace", fontSize: 13, lineHeight: 20,
-      automaticLayout: true, scrollBeyondLastLine: false, ariaLabel: "Code editor", minimap: { enabled: true, renderCharacters: false },
+      automaticLayout: true, scrollBeyondLastLine: false, bracketPairColorization: { enabled: false }, ariaLabel: "Code editor", minimap: { enabled: true, renderCharacters: false },
     });
     instance.current = editor;
     const observer = new MutationObserver(setTheme);

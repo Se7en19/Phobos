@@ -14,5 +14,5 @@
 .task-form label { font-size: 13px; font-weight: 500; }
 .task-form textarea { width: 100%; resize: vertical; min-height: 88px; padding: 10px 12px; font: inherit; color: var(--text-primary); border: 1px solid var(--border-strong); border-radius: var(--radius-control); background: var(--surface); }
 
-@media (max-width: 1180px) { .kanban-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 630px) { .kanban-grid { grid-template-columns: 1fr; } }
+/* Stitch 960: columnas de ancho fijo con scroll horizontal */
+@media (max-width: 1180px) { .kanban-grid { grid-template-columns: repeat(4, 268px); overflow-x: auto; padding-bottom: 8px; } }
