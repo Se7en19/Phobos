@@ -14,3 +14,5 @@ spike-results.json
 *.key
 *.p12
 *.pfx
+DESIGN_STICH/
+.impeccable/
