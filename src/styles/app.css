@@ -84,6 +84,29 @@ dialog.dialog[open] { display: flex; flex-direction: column; }
 dialog.dialog .dialog-body { overflow: auto; min-height: 0; }
 dialog.dialog::backdrop { background: rgba(11, 13, 17, 0.72); }
 [data-theme="light"] dialog.dialog::backdrop { background: rgba(20, 24, 32, 0.36); }
+
+dialog.usage-dialog { width: min(440px, calc(100% - 32px)); }
+.usage-dialog .dialog-head { padding: 8px 12px 8px 16px; }
+.usage-dialog-body { display: grid; gap: 16px; }
+.usage-dialog-body p, .usage-dialog-body h3, .usage-dialog-body h4 { margin: 0; }
+.usage-dialog-body h3, .usage-dialog-body h4 { font-size: 12px; color: var(--text-primary); }
+.usage-dialog-body small { color: var(--text-muted); font-size: 11px; }
+.usage-meters, .usage-breakdown { display: grid; gap: 8px; }
+.usage-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.usage-row > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.usage-row > span:last-child { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.usage-dialog .bar-track { margin: 3px 0; }
+.usage-meter-fill { height: 100%; border-radius: inherit; background: var(--accent); }
+.usage-meter-fill[data-at-limit] { background: var(--error); }
+.usage-breakdown .segmented { justify-self: start; }
+.usage-breakdown .segmented-item[aria-pressed="true"] { background: var(--surface-high); color: var(--text-primary); }
+
+.follow-ups { margin-bottom: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-low); color: var(--text-secondary); font-size: 12px; }
+.follow-ups-head, .follow-ups li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.follow-ups ul { list-style: none; margin: 0; padding: 0; max-height: 120px; overflow: auto; }
+.follow-ups li span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.follow-ups .btn { height: 24px; flex-shrink: 0; }
+.follow-ups .btn-icon { width: 24px; }
 .trust-code { margin: 0; padding: 10px 12px; font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: var(--radius-control); background: var(--surface); border: 1px solid var(--border); color: var(--text-secondary); }
 
 /* Copiado de Stitch: settings_6 a settings_9 */

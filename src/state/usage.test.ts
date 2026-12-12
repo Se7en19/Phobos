@@ -1,16 +1,32 @@
 import { describe, expect, it, test } from "vitest";
-import { formatQuota, lastWeek } from "./usage";
+import { usageReport, lastWeek } from "./usage";
 
-describe("formatQuota", () => {
-  it("shows all reported quota windows and their remaining percentages", () => {
-    const text = formatQuota({ rateLimitsByLimitId: { codex: { limitName: "Codex", primary: { usedPercent: 25, windowDurationMins: 300 }, secondary: { usedPercent: 80, windowDurationMins: 10080 } }, extra: { normalModelSlug: "model-x", primary: { usedPercent: 100 } } } });
-    expect(text).toContain("75% remaining (300 min)");
-    expect(text).toContain("20% remaining (10080 min)");
-    expect(text).toContain("**model-x**\n- 0% remaining");
+describe("usageReport", () => {
+  it("shows all reported Codex windows and their used percentages", () => {
+    const { groups } = usageReport("codex", { rateLimitsByLimitId: { codex: { limitName: "Codex", primary: { usedPercent: 25, windowDurationMins: 300 }, secondary: { usedPercent: 80, windowDurationMins: 10080 } }, extra: { normalModelSlug: "model-x", primary: { usedPercent: 100 } } } });
+    expect(groups).toMatchObject([
+      { name: "Codex", windows: [{ label: "Session (5 hours)", percent: 25 }, { label: "Weekly (7 days)", percent: 80 }] },
+      { name: "model-x", windows: [{ percent: 100 }] },
+    ]);
   });
 
   it("does not invent quota when none is reported", () => {
-    expect(formatQuota({ rateLimits: { primary: null } })).toContain("did not report");
+    expect(usageReport("codex", { rateLimits: { primary: null } }).groups).toEqual([]);
+  });
+
+  it("keeps Claude limits, recommendations and timeframe shares out of account data", () => {
+    const report = usageReport("claude", {
+      subscription_type: "test plan",
+      rate_limits: { five_hour: { utilization: 11, resets_at: "2026-12-12T03:09:00Z" }, seven_day: { utilization: 100 } },
+      behaviors: {
+        day: { recommendations: [{ title: "Compact", detail: "run /compact", pct: 14 }], skills: [{ name: "/design", pct: 12 }] },
+        week: { plugins: [{ name: "design", pct: 5 }] },
+      },
+    });
+    expect(report.groups[0].windows).toMatchObject([{ percent: 11, reset: new Date("2026-12-12T03:09:00Z") }, { percent: 100 }]);
+    expect(report.breakdown?.day).toMatchObject({ recommendations: [{ name: "Compact", percent: 14 }], skills: [{ name: "/design", percent: 12 }] });
+    expect(report.breakdown?.week?.plugins).toMatchObject([{ name: "design", percent: 5 }]);
+    expect(JSON.stringify(report)).not.toContain("test plan");
   });
 });
 

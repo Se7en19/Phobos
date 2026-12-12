@@ -1,5 +1,5 @@
 // Estado de un chat y reducer de los eventos que emite el núcleo Rust (agent.rs).
-import { providerNames, type ProviderId } from "../ipc";
+import { providerNames, type AgentAccess, type ProviderId } from "../ipc";
 
 export type AgentEvent =
   | { kind: "session"; session_id: string }
@@ -17,7 +17,8 @@ export type Msg =
 /** shown: lo que el chat muestra del turno (texto con marcadores y archivos), no lo que recibe el CLI. */
 export type Shown = { text: string; files: string[]; pasted: Record<string, string> };
 export type TurnRequest = { provider: ProviderId; prompt: string; shown?: Shown; model?: string; effort?: string; images?: string[]; planPath?: string; skill?: string };
-export type ChatState = { messages: Msg[]; sessionId?: string; turnId?: string; lastTurn?: TurnRequest; projectPath?: string; updatedAt?: number };
+export type FollowUp = { id: string; request: TurnRequest; access: AgentAccess; trustedFingerprint?: string };
+export type ChatState = { messages: Msg[]; sessionId?: string; turnId?: string; lastTurn?: TurnRequest; projectPath?: string; updatedAt?: number; followUps?: FollowUp[]; followUpsPaused?: boolean };
 export const emptyChat: ChatState = { messages: [] };
 
 export function publishingGit(chat: ChatState) {
@@ -67,11 +68,16 @@ const userMsg = ({ prompt, shown, images }: TurnRequest): Msg => {
 /** Texto completo del mensaje, con lo pegado en su sitio (para el contexto de otro proveedor). */
 export const fullText = (m: Msg) => (m.role === "user" && m.pasted ? expandPastedText(m.text, m.pasted) : m.text);
 
-export function startTurn(s: ChatState, request: TurnRequest, turnId: string, local?: "git"): ChatState {
+export function nextFollowUp(chat: ChatState) {
+  return chat.turnId || chat.followUpsPaused ? undefined : chat.followUps?.[0];
+}
+
+export function startTurn(s: ChatState, request: TurnRequest, turnId: string, local?: "git", followUpId?: string): ChatState {
   return {
     ...s,
     turnId,
     lastTurn: request,
+    followUps: followUpId ? s.followUps?.filter((item) => item.id !== followUpId) : s.followUps,
     sessionId: s.lastTurn?.provider === request.provider ? s.sessionId : undefined,
     messages: [...s.messages, userMsg(request), { role: "assistant", provider: request.provider, text: "", tools: [], status: "streaming", local }],
   };
@@ -94,7 +100,11 @@ export function applyEvent(s: ChatState, ev: AgentEvent): ChatState {
       durationMs: ev.duration_ms ?? undefined,
     };
   const done = ev.kind === "done";
-  return { ...s, turnId: done ? undefined : s.turnId, messages: [...s.messages.slice(0, -1), next] };
+  return {
+    ...s, turnId: done ? undefined : s.turnId,
+    followUpsPaused: s.followUpsPaused || (done && !ev.ok && !!s.followUps?.length),
+    messages: [...s.messages.slice(0, -1), next],
+  };
 }
 
 export function turnInput(chat: ChatState, request: TurnRequest, retry: boolean) {
@@ -123,7 +133,13 @@ export function restoreChats(raw: unknown): Record<string, ChatState> {
     const messages = c.messages.map((m): Msg => m.role === "assistant" && m.status === "streaming" ? { ...m, status: "error", error: "Interrupted when Phobos closed" }
       // Chats de antes guardaban solo cuántas imágenes había, no sus rutas.
       : m.role === "user" && m.images !== undefined && !Array.isArray(m.images) ? { ...m, images: undefined } : m);
-    out[key] = { messages, sessionId: c.sessionId, lastTurn: c.lastTurn, projectPath: c.projectPath, updatedAt: c.updatedAt };
+    const followUps = Array.isArray(c.followUps) ? c.followUps.flatMap((item) => {
+      if (!item || typeof item.id !== "string" || typeof item.request?.prompt !== "string" || !Object.hasOwn(providerNames, item.request.provider)) return [];
+      const legacy = item as FollowUp & { autoEdit?: boolean };
+      const access = item.access ?? (typeof legacy.autoEdit === "boolean" ? legacy.autoEdit ? "edit" : "standard" : undefined);
+      return access === "standard" || access === "edit" || access === "plan" ? [{ ...item, access }] : [];
+    }) : undefined;
+    out[key] = { messages, sessionId: c.sessionId, lastTurn: c.lastTurn, projectPath: c.projectPath, updatedAt: c.updatedAt, followUps, followUpsPaused: !!followUps?.length };
   }
   return out;
 }

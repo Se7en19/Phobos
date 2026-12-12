@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../ui/Icon";
 import { usePrefs } from "../state/prefs";
-import { Composer, type Agent, type EditModes } from "./Composer";
+import { Composer, type Agent, type AccessModes } from "./Composer";
 import { greet } from "../state/greeting";
 import { Mark } from "../ui/Mark";
-import { providerColor, providerNames, type ProviderStatus } from "../ipc";
+import { providerColor, providerNames, type AgentAccess, type ProviderStatus } from "../ipc";
 import { timeAgo, tildePath, type Project } from "../state/projects";
 import type { Msg } from "../state/chat";
 import AIReasoning from "../components/ui/kokonut-ai-reasoning";
 import { MessageText } from "./MessageText";
-import { Attachment, PastedText } from "./Attachments";
+import { UserMessage } from "./Attachments";
 
 export function NoProject({ recent, user, open, openRecent, title = "No project open" }: { recent: Project[]; user: string; open: () => void; openRecent: (p: Project) => void; title?: string }) {
   return (
@@ -71,7 +71,7 @@ function Assistant({ m, onRetry }: { m: Extract<Msg, { role: "assistant" }>; onR
   );
 }
 
-function Conversation({ agent, autoEdit }: { agent: Agent; autoEdit: boolean }) {
+function Conversation({ agent, access }: { agent: Agent; access: AgentAccess }) {
   const end = useRef<HTMLDivElement>(null);
   const n = agent.chat.messages.length;
   const lastLen = (agent.chat.messages[n - 1] as { text?: string } | undefined)?.text?.length;
@@ -81,19 +81,9 @@ function Conversation({ agent, autoEdit }: { agent: Agent; autoEdit: boolean }) 
       <div className="chat-col" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
         {agent.chat.messages.map((m, i) =>
           m.role === "user" ? (
-            <div key={i} style={{ display: "flex", justifyContent: "flex-end" }}>
-              <div className="card user-msg">
-                {(m.images || m.files) && (
-                  <ul className="msg-attachments" aria-label="Attachments">
-                    {m.images?.map((path, n) => <li key={path}><Attachment path={path} image={n + 1} /></li>)}
-                    {m.files?.map((path) => <li key={path}><Attachment path={path} /></li>)}
-                  </ul>
-                )}
-                {m.text && <div className="msg-text"><PastedText text={m.text} pasted={m.pasted} /></div>}
-              </div>
-            </div>
+            <UserMessage key={i} message={m} />
           ) : (
-            <Assistant key={i} m={m} onRetry={i === n - 1 && !m.local ? () => agent.retry(autoEdit) : undefined} />
+            <Assistant key={i} m={m} onRetry={i === n - 1 && !m.local ? () => agent.retry(access) : undefined} />
           ),
         )}
         <div ref={end} />
@@ -102,7 +92,7 @@ function Conversation({ agent, autoEdit }: { agent: Agent; autoEdit: boolean }) 
   );
 }
 
-export function Chat(p: { project: Project | null; recent: Project[]; user: string; branch: string | null; refreshBranch: () => void; providers: ProviderStatus[] | null; agent: Agent; open: () => void; openRecent: (p: Project) => void; openSettings: (page: string) => void; autoEdit: EditModes; setAutoEdit: (provider: keyof EditModes, enabled: boolean) => void }) {
+export function Chat(p: { project: Project | null; recent: Project[]; user: string; branch: string | null; refreshBranch: () => void; providers: ProviderStatus[] | null; agent: Agent; open: () => void; openRecent: (p: Project) => void; openSettings: (page: string) => void; access: AccessModes; setAccess: (provider: keyof AccessModes, value: AgentAccess) => void }) {
   const prefs = usePrefs();
   // Una frase por chat nuevo: se elige al montar el estado vacío y no cambia mientras se escribe.
   const [phrase, setPhrase] = useState(() => greet(prefs.profileName.trim() || p.user, undefined, undefined, p.project?.name));
@@ -110,10 +100,10 @@ export function Chat(p: { project: Project | null; recent: Project[]; user: stri
   const wasEmpty = useRef(empty);
   useEffect(() => { if (empty && !wasEmpty.current) setPhrase(greet(prefs.profileName.trim() || p.user, undefined, undefined, p.project?.name)); wasEmpty.current = empty; }, [empty, prefs.profileName, p.user, p.project?.name]);
   if (!p.project) return <NoProject recent={p.recent} user={p.user} open={p.open} openRecent={p.openRecent} />;
-  const composer = <Composer project={p.project} recent={p.recent} user={p.user} branch={p.branch} refreshBranch={p.refreshBranch} openProject={p.openRecent} pickFolder={p.open} providers={p.providers} agent={p.agent} autoEdit={p.autoEdit} setAutoEdit={p.setAutoEdit} openSettings={p.openSettings} />;
+  const composer = <Composer project={p.project} recent={p.recent} user={p.user} branch={p.branch} refreshBranch={p.refreshBranch} openProject={p.openRecent} pickFolder={p.open} providers={p.providers} agent={p.agent} access={p.access} setAccess={p.setAccess} openSettings={p.openSettings} />;
   const lastProvider = p.agent.chat.lastTurn?.provider;
-  const retryAutoEdit = lastProvider !== undefined && p.autoEdit[lastProvider];
-  if (!empty) return (<><Conversation agent={p.agent} autoEdit={retryAutoEdit} />{composer}</>);
+  const retryAccess = lastProvider ? p.access[lastProvider] : "standard";
+  if (!empty) return (<><Conversation agent={p.agent} access={retryAccess} />{composer}</>);
   // Chat nuevo: la barra queda en el centro y el saludo sobre ella.
   return (
     <main className="scroll-area chat-hero">

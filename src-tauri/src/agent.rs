@@ -189,10 +189,9 @@ fn emit(app: &AppHandle, turn_id: &str, event: &AgentEvent) {
     let _ = app.emit("agent-event", Envelope { turn_id, event });
 }
 
-/// Modos de permiso que Phobos ofrece; cualquier otro valor cae al seguro.
-fn permission_mode(auto_edit: bool) -> &'static str {
-    if auto_edit { "acceptEdits" } else { "default" }
-}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentAccess { Standard, Edit, Plan, Full }
 
 fn build_command(bin: std::path::PathBuf, project_path: &str, prompt: &str, session_id: Option<&str>, mode: &str, trusted: bool) -> Command {
     let mut cmd = Command::new(bin);
@@ -220,22 +219,16 @@ fn effort_level<'a>(effort: Option<&'a str>, allowed: &[&str]) -> Option<&'a str
     effort.filter(|level| allowed.contains(level))
 }
 
-#[cfg(test)]
-fn build_provider_command(
-    provider: ProviderId, bin: std::path::PathBuf, project_path: &str, prompt: &str,
-    session_id: Option<&str>, model: Option<&str>, effort: Option<&str>, auto_edit: bool, approved: Option<&ProjectConfig>,
-    board_task: bool,
-) -> Result<Command, String> {
-    build_provider_command_with(provider, bin, project_path, prompt, session_id, model, effort, auto_edit, approved, board_task, &[])
-}
-
 /// `images`: archivos ya validados de la carpeta de adjuntos. Codex y OpenCode los reciben como adjuntos;
 /// Claude Code, por ruta en el prompt y con esa carpeta como directorio permitido.
-fn build_provider_command_with(
+fn build_provider_command(
     provider: ProviderId, bin: std::path::PathBuf, project_path: &str, prompt: &str,
-    session_id: Option<&str>, model: Option<&str>, effort: Option<&str>, auto_edit: bool, approved: Option<&ProjectConfig>,
-    board_task: bool, images: &[std::path::PathBuf],
+    session_id: Option<&str>, model: Option<&str>, effort: Option<&str>, access: AgentAccess, approved: Option<&ProjectConfig>,
+    images: &[std::path::PathBuf],
 ) -> Result<Command, String> {
+    if access == AgentAccess::Full && (approved.is_none() || !matches!(provider, ProviderId::Claude | ProviderId::Codex)) {
+        return Err("Full access requires a trusted project and a supported provider".into());
+    }
     let with_paths;
     let prompt = if provider == ProviderId::Claude && !images.is_empty() {
         let list: Vec<_> = images.iter().map(|p| p.display().to_string()).collect();
@@ -251,7 +244,12 @@ fn build_provider_command_with(
     let mut cmd = Command::new(&bin);
     match provider {
         ProviderId::Claude => {
-            let mode = if board_task { "plan" } else { permission_mode(auto_edit && approved.is_some()) };
+            let mode = match access {
+                AgentAccess::Full => "bypassPermissions",
+                AgentAccess::Plan => "plan",
+                AgentAccess::Edit if approved.is_some() => "acceptEdits",
+                _ => "default",
+            };
             cmd = build_command(bin, project_path, prompt, session_id, mode, approved.is_some());
             if let Some(config) = approved {
                 mcp::configure(&mut cmd, provider, project_path, &config.mcp_servers()?);
@@ -265,7 +263,11 @@ fn build_provider_command_with(
             if let Some(dir) = images.first().and_then(|p| p.parent()) { cmd.arg(format!("--add-dir={}", dir.display())); }
         }
         ProviderId::Codex => {
-            let sandbox = if auto_edit && !board_task { "workspace-write" } else { "read-only" };
+            let sandbox = match access {
+                AgentAccess::Full => "danger-full-access",
+                AgentAccess::Edit => "workspace-write",
+                _ => "read-only",
+            };
             cmd.args(["exec", "--config", "approval_policy=\"never\"", "--json", "--sandbox", sandbox, "--skip-git-repo-check"]);
             if let Some(config) = approved {
                 mcp::configure(&mut cmd, provider, project_path, &config.mcp_servers()?);
@@ -278,7 +280,7 @@ fn build_provider_command_with(
         }
         ProviderId::Command => {
             cmd.args(["--safe-mode", "--skip-onboarding", "--no-auto-update"]);
-            if auto_edit && !board_task {
+            if access == AgentAccess::Edit {
                 cmd.arg("acp");
             } else {
                 cmd.args(["--output-format", "json", "--permission-mode", "plan"]);
@@ -288,7 +290,7 @@ fn build_provider_command_with(
             }
         }
         ProviderId::Opencode => {
-            let agent = if auto_edit && !board_task { "build" } else { "plan" };
+            let agent = if access == AgentAccess::Edit { "build" } else { "plan" };
             cmd.args(["run", "--standalone", "--format", "json", "--agent", agent])
                 .env("OPENCODE_DISABLE_PROJECT_CONFIG", "1");
             if let Some(model) = model { cmd.arg(format!("--model={model}")); }
@@ -301,7 +303,7 @@ fn build_provider_command_with(
     Ok(cmd)
 }
 
-fn board_workspace_command(cmd: Command, sandbox: &std::path::Path, project: &std::path::Path) -> Command {
+fn read_only_workspace_command(cmd: Command, sandbox: &std::path::Path, project: &std::path::Path) -> Command {
     let mut protected = Command::new(sandbox);
     protected.args(["--new-session", "--die-with-parent", "--unshare-pid", "--bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--ro-bind"])
         .arg(project).arg(project)
@@ -326,7 +328,7 @@ pub async fn start_turn(
     session_id: Option<String>,
     model: Option<String>,
     effort: Option<String>,
-    auto_edit: bool,
+    access: AgentAccess,
     trusted_fingerprint: Option<String>,
     skill: Option<String>,
     graph_after_turn: bool,
@@ -340,7 +342,7 @@ pub async fn start_turn(
         return Err(format!("{} cannot read pasted images", provider.name()));
     }
     let images = if images.is_empty() { vec![] } else { crate::attachments::checked(&crate::attachments::dir(&app)?, &images)? };
-    if board_task && (auto_edit || session_id.is_some()) {
+    if board_task && (access != AgentAccess::Plan || session_id.is_some()) {
         return Err("Board tasks require a fresh planning or read-only session".into());
     }
     {
@@ -352,12 +354,12 @@ pub async fn start_turn(
     let starting = StartingTurn { turns: &turns, id: &turn_id };
     let name = provider.name();
     let bin = provider.binary().ok_or_else(|| format!("{name} is not installed"))?;
-    let workspace = if board_task && provider != ProviderId::Codex {
-        let sandbox = crate::providers::find_in_path("bwrap").ok_or("This board provider requires Bubblewrap to protect the project")?;
+    let workspace = if access == AgentAccess::Plan && provider != ProviderId::Codex {
+        let sandbox = crate::providers::find_in_path("bwrap").ok_or("Planning with this provider requires Bubblewrap to protect the project")?;
         let path = project_path.clone();
         let project = tauri::async_runtime::spawn_blocking(move || std::fs::canonicalize(path))
-            .await.map_err(|e| format!("Could not resolve the board project: {e}"))?
-            .map_err(|e| format!("Could not resolve the board project: {e}"))?;
+            .await.map_err(|e| format!("Could not resolve the project: {e}"))?
+            .map_err(|e| format!("Could not resolve the project: {e}"))?;
         Some((sandbox, project))
     } else {
         None
@@ -372,7 +374,7 @@ pub async fn start_turn(
             if let Some((sandbox, project)) = workspace {
                 let mut probe = Command::new(binary);
                 probe.env("OPENCODE_DISABLE_PROJECT_CONFIG", "1");
-                crate::providers::command_version(board_workspace_command(probe, &sandbox, &project))
+                crate::providers::command_version(read_only_workspace_command(probe, &sandbox, &project))
             } else {
                 crate::providers::run_version(&binary, Some(&path))
             }
@@ -394,19 +396,22 @@ pub async fn start_turn(
         }
     }
     let path = match &workspace {
-        Some((_, project)) => project.to_str().ok_or("Choose a board project with a UTF-8 path")?.to_owned(),
+        Some((_, project)) => project.to_str().ok_or("Choose a project with a UTF-8 path")?.to_owned(),
         None => project_path.clone(),
     };
     let (mut cmd, acp_turn) = tauri::async_runtime::spawn_blocking(move || {
         let config = read_config(&path);
         let trusted = config.is_trusted(trusted_fingerprint.as_deref());
+        let prompt = if access == AgentAccess::Plan && !board_task {
+            format!("Analyze the request and propose a plan without modifying files.\n\n{prompt}")
+        } else { prompt };
         let prompt = apply_shared_rules(apply_skill(prompt, &config, trusted, skill.as_deref())?, &config, trusted);
         let prompt = if session_id.is_none() { format!("Work efficiently: inspect only relevant context, reuse existing code, keep tool output and replies concise, and preserve correctness.\n\n{prompt}") } else { prompt };
-        let mut cmd = build_provider_command_with(provider, bin, &path, &prompt, session_id.as_deref(), model.as_deref(), effort.as_deref(), auto_edit, trusted.then_some(&config), board_task, &images)?;
+        let mut cmd = build_provider_command(provider, bin, &path, &prompt, session_id.as_deref(), model.as_deref(), effort.as_deref(), access, trusted.then_some(&config), &images)?;
         if let Some((sandbox, project)) = workspace {
-            return Ok((board_workspace_command(cmd, &sandbox, &project), None));
+            return Ok((read_only_workspace_command(cmd, &sandbox, &project), None));
         }
-        let acp_turn = if provider == ProviderId::Command && auto_edit && !board_task {
+        let acp_turn = if provider == ProviderId::Command && access == AgentAccess::Edit {
             drop(crate::editor::project_root(&path)?);
             cmd.stdin(Stdio::piped());
             Some(command_acp::Turn { cwd: path, prompt, session_id, model })
@@ -677,24 +682,48 @@ mod tests {
 
     #[test]
     fn provider_commands_resume_with_expected_modes() {
-        let build = |provider, auto_edit| build_provider_command(provider, "cli".into(), ".", "--help", Some("sess_1"), None, None, auto_edit, None, false).unwrap();
+        let build = |provider, access| build_provider_command(provider, "cli".into(), ".", "--help", Some("sess_1"), None, None, access, None, &[]).unwrap();
         let args = |command: &Command| command.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
-        let codex = args(&build(ProviderId::Codex, true));
+        let codex = args(&build(ProviderId::Codex, AgentAccess::Edit));
         assert!(codex.windows(2).any(|w| w == ["--sandbox", "workspace-write"]));
         assert!(codex.ends_with(&["resume".into(), "sess_1".into(), "--".into(), "--help".into()]));
-        assert!(args(&build(ProviderId::Codex, false)).windows(2).any(|w| w == ["--sandbox", "read-only"]));
-        let command = args(&build(ProviderId::Command, true));
+        assert!(args(&build(ProviderId::Codex, AgentAccess::Standard)).windows(2).any(|w| w == ["--sandbox", "read-only"]));
+        let command = args(&build(ProviderId::Command, AgentAccess::Edit));
         assert_eq!(command.last().unwrap(), "acp");
         assert!(!command.iter().any(|arg| arg == "--trust"));
         assert!(!command.iter().any(|arg| arg == "--yolo"));
-        assert_eq!(args(&build(ProviderId::Command, false)).last().unwrap(), "--print=--help");
-        let opencode = build(ProviderId::Opencode, true);
+        assert_eq!(args(&build(ProviderId::Command, AgentAccess::Standard)).last().unwrap(), "--print=--help");
+        let opencode = build(ProviderId::Opencode, AgentAccess::Edit);
         assert!(args(&opencode).contains(&"--standalone".into()));
         assert!(args(&opencode).windows(2).any(|w| w == ["--agent", "build"]));
-        assert!(args(&build(ProviderId::Opencode, false)).windows(2).any(|w| w == ["--agent", "plan"]));
+        assert!(args(&build(ProviderId::Opencode, AgentAccess::Standard)).windows(2).any(|w| w == ["--agent", "plan"]));
         assert_eq!(opencode.get_envs().find(|(key, _)| *key == "OPENCODE_DISABLE_PROJECT_CONFIG").and_then(|(_, value)| value), Some("1".as_ref()));
         assert!(!ProviderId::Opencode.chat_supported(Some("2.0.25")));
         assert!(ProviderId::Opencode.chat_supported(Some("2.5.1")));
+    }
+
+    #[test]
+    fn elevated_access_requires_current_trust_and_a_supported_provider() {
+        let config = ProjectConfig { files: vec![], fingerprint: "current".into(), problem: None };
+        let build = |provider, access, fingerprint| build_provider_command(provider, "cli".into(), ".", "Review",
+            None, None, None, access, config.is_trusted(fingerprint).then_some(&config), &[]);
+        let trusted = Some("current");
+        for provider in [ProviderId::Claude, ProviderId::Codex] {
+            assert!(build(provider, AgentAccess::Full, None).is_err());
+            assert!(build(provider, AgentAccess::Full, Some("old")).is_err());
+        }
+        for provider in [ProviderId::Opencode, ProviderId::Command] {
+            assert!(build(provider, AgentAccess::Full, trusted).is_err());
+        }
+        for (provider, access, fingerprint, mode) in [
+            (ProviderId::Claude, AgentAccess::Edit, None, "default"),
+            (ProviderId::Claude, AgentAccess::Standard, trusted, "default"),
+            (ProviderId::Claude, AgentAccess::Edit, trusted, "acceptEdits"),
+            (ProviderId::Claude, AgentAccess::Full, trusted, "bypassPermissions"),
+            (ProviderId::Codex, AgentAccess::Full, trusted, "danger-full-access"),
+        ] {
+            assert!(build(provider, access, fingerprint).unwrap().get_args().any(|arg| arg == mode));
+        }
     }
 
     #[test]
@@ -702,10 +731,10 @@ mod tests {
         use std::path::Path;
         let args = |command: &Command| command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect::<Vec<_>>();
         for provider in [ProviderId::Claude, ProviderId::Opencode, ProviderId::Command] {
-            let native = build_provider_command(provider, "/fixture/cli".into(), "/project", "Review", None, None, None, false, None, true).unwrap();
+            let native = build_provider_command(provider, "/fixture/cli".into(), "/project", "Review", None, None, None, AgentAccess::Plan, None, &[]).unwrap();
             let mode = if provider == ProviderId::Opencode { "--agent" } else { "--permission-mode" };
             assert!(args(&native).windows(2).any(|window| window == [mode, "plan"]));
-            let wrapped = board_workspace_command(native, Path::new("/fixture/bwrap"), Path::new("/project"));
+            let wrapped = read_only_workspace_command(native, Path::new("/fixture/bwrap"), Path::new("/project"));
             let wrapped_args = args(&wrapped);
             assert!(wrapped_args.windows(3).any(|window| window == ["--ro-bind", "/project", "/project"]));
             assert!(wrapped_args.windows(2).any(|window| window == ["--dev", "/dev"]));
@@ -715,7 +744,7 @@ mod tests {
                     && value.is_some_and(|value| value == "1")));
             }
         }
-        let codex = build_provider_command(ProviderId::Codex, "/fixture/codex".into(), "/project", "Review", None, None, None, false, None, true).unwrap();
+        let codex = build_provider_command(ProviderId::Codex, "/fixture/codex".into(), "/project", "Review", None, None, None, AgentAccess::Plan, None, &[]).unwrap();
         assert!(args(&codex).windows(2).any(|window| window == ["--sandbox", "read-only"]));
     }
 
@@ -731,7 +760,7 @@ mod tests {
         assert!(reviewed.problem.is_none());
         assert_eq!(reviewed.files[0].content, before);
         let build = |provider, config: &ProjectConfig, approved: Option<&str>| {
-            build_provider_command(provider, "cli".into(), project, "prompt", Some("session"), None, None, false, config.is_trusted(approved).then_some(config), false).unwrap()
+            build_provider_command(provider, "cli".into(), project, "prompt", Some("session"), None, None, AgentAccess::Standard, config.is_trusted(approved).then_some(config), &[]).unwrap()
         };
         let approved = Some(reviewed.fingerprint.as_str());
         let codex = build(ProviderId::Codex, &reviewed, approved);
@@ -774,8 +803,8 @@ mod tests {
         assert_eq!(reviewed.content(hooks::PATH), Some(original));
         let settings = |provider, config: &ProjectConfig, approval| {
             let command = build_provider_command(
-                provider, "cli".into(), project, "fixture", None, None, None, false,
-                config.is_trusted(approval).then_some(config), false,
+                provider, "cli".into(), project, "fixture", None, None, None, AgentAccess::Standard,
+                config.is_trusted(approval).then_some(config), &[],
             ).unwrap();
             command.get_args().find_map(|arg| {
                 arg.to_str()?.strip_prefix("--settings=").map(str::to_owned)
@@ -837,7 +866,7 @@ mod tests {
     #[test]
     fn images_reach_each_provider_in_its_own_way() {
         let img = [std::path::PathBuf::from("/cache/attachments/a.png")];
-        let args = |p| build_provider_command_with(p, "cli".into(), ".", "look", None, None, None, false, None, false, &img).unwrap()
+        let args = |p| build_provider_command(p, "cli".into(), ".", "look", None, None, None, AgentAccess::Standard, None, &img).unwrap()
             .get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
         let codex = args(ProviderId::Codex);
         let at = codex.iter().position(|a| a == "--image").unwrap();
@@ -852,7 +881,7 @@ mod tests {
 
     #[test]
     fn effort_reaches_claude_and_codex_only_when_known() {
-        let args = |p, e| build_provider_command(p, "cli".into(), ".", "hi", None, None, e, false, None, false).unwrap()
+        let args = |p, e| build_provider_command(p, "cli".into(), ".", "hi", None, None, e, AgentAccess::Standard, None, &[]).unwrap()
             .get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
         assert!(args(ProviderId::Claude, Some("high")).contains(&"--effort=high".into()));
         assert!(args(ProviderId::Codex, Some("xhigh")).contains(&"model_reasoning_effort=\"xhigh\"".into()));
@@ -868,7 +897,7 @@ mod tests {
         let provider: ProviderId = serde_json::from_value(serde_json::json!(id)).expect("provider id");
         let bin = provider.binary().expect("binary in PATH");
         let run = |session: Option<&str>, prompt: &str| {
-            let out = build_provider_command(provider, bin.clone(), ".", prompt, session, None, None, false, None, false).unwrap().output().expect("spawn");
+            let out = build_provider_command(provider, bin.clone(), ".", prompt, session, None, None, AgentAccess::Standard, None, &[]).unwrap().output().expect("spawn");
             let events: Vec<_> = String::from_utf8_lossy(&out.stdout).lines().flat_map(|l| normalize_provider(provider, l)).collect();
             assert!(events.iter().any(|e| matches!(e, AgentEvent::Text { .. })), "{events:?}\n{}", String::from_utf8_lossy(&out.stderr));
             events

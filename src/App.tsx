@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { isReady, detectProviders, gitBranch, localUser, openHooks, openMcp, openPlugins, openRules, openSkill, projectConfig, sharedHooksPath, sharedMcpPath, sharedPluginsPath, sharedRulesPath, sharedSkillsPath, type DiskDocument, type ProjectConfig, type ProviderId, type ProviderStatus } from "./ipc";
+import { isReady, detectProviders, gitBranch, localUser, openHooks, openMcp, openPlugins, openRules, openSkill, projectConfig, sharedHooksPath, sharedMcpPath, sharedPluginsPath, sharedRulesPath, sharedSkillsPath, type DiskDocument, type ProjectConfig, type AgentAccess, type ProviderId, type ProviderStatus } from "./ipc";
 import { loadPrefs, usePrefs } from "./state/prefs";
 import { loadCurrent, loadTrusted, trustProject, loadRecent, openProject, tildePath, type Project } from "./state/projects";
 import { useAgent } from "./state/useAgent";
@@ -14,6 +14,7 @@ import { Mark } from "./ui/Mark";
 import { ResizablePanel } from "./ui/ResizablePanel";
 import { Sidebar, type NavTarget } from "./app/Sidebar";
 import { Chat, NoProject } from "./app/Chat";
+import { UsageDialog } from "./app/UsageDialog";
 import { TaskBoard } from "./app/TaskBoard";
 import { Settings } from "./app/Settings";
 import { Toasts } from "./ui/toast";
@@ -35,7 +36,7 @@ export default function App() {
   const [settingsPage, setSettingsPage] = useState("Connections");
   const [mode, setMode] = useState<"chat" | "editor">(() => (loadPrefs().startMode === "editor" && loadPrefs().openLast && loadCurrent() ? "editor" : "chat"));
   const [editorOpened, setEditorOpened] = useState(() => loadPrefs().startMode === "editor");
-  const [autoEdit, setAutoEdit] = useState<Record<ProviderId, boolean>>({ claude: true, codex: true, opencode: true, command: true });
+  const [access, setAccess] = useState<Record<ProviderId, AgentAccess>>({ claude: "edit", codex: "edit", opencode: "edit", command: "edit" });
   const [workspaces, setWorkspaces] = useState<Record<string, Workspace>>({});
   const [taskBoard, setTaskBoard] = useState(false);
   const [chatTerminal, setChatTerminal] = useState(false);
@@ -280,7 +281,7 @@ export default function App() {
             }}
             run={(task) => {
               setTasks((current) => current.map((item) => item.id === task.id ? { ...item, status: "running", output: undefined, error: undefined } : item));
-              void agents.send(project.path, { provider: task.provider, prompt: task.prompt }, false, storedFp, false, task.id);
+              void agents.send(project.path, { provider: task.provider, prompt: task.prompt }, "plan", storedFp, false, task.id);
             }}
             stop={(task) => agents.stop(taskChatKey(task.id))}
             complete={(task) => setTasks((current) => current.map((item) => item.id === task.id && item.status === "review" ? { ...item, status: "done" } : item))} />
@@ -288,12 +289,14 @@ export default function App() {
           : <div className="chat-workspace">
             <div className="chat-content">
               <Chat key={chatKey} project={project} recent={recent} user={user} branch={branch} refreshBranch={() => project && gitBranch(project.path).then(setBranch)} providers={providers} open={pickFolder} openSettings={(page) => { setSettingsPage(page); setNav("settings"); }}
-                autoEdit={autoEdit} setAutoEdit={(provider, enabled) => setAutoEdit((modes) => ({ ...modes, [provider]: enabled }))}
+                access={access} setAccess={(provider, value) => setAccess((modes) => ({ ...modes, [provider]: value }))}
                 agent={{ chat, trust, hasSharedConfig, skills: skills.filter((skill) => skill.ready).map((skill) => skill.name),
                   onTrust,
-                  send: (request, autoEdit) => project && agents.send(project.path, request, autoEdit, storedFp, false, undefined, chatKey),
+                  send: (request, value) => project && agents.send(project.path, request, value, storedFp, false, undefined, chatKey),
+                  removeFollowUp: (id) => agents.removeFollowUp(chatKey, id),
+                  resumeFollowUps: () => agents.resumeFollowUps(chatKey),
                   stop: () => project && agents.stop(chatKey),
-                  retry: (autoEdit) => project && agents.retry(project.path, autoEdit, storedFp, chatKey) }} openRecent={(p) => use(p.path)} />
+                  retry: (value) => project && agents.retry(project.path, value, storedFp, chatKey) }} openRecent={(p) => use(p.path)} />
             </div>
             {chatTerminal && projectPath && <ResizablePanel as="section" label="Integrated terminal" className="terminal-panel" edge="left" min={240} max={760} maxPercent={60}>
               <Suspense fallback={<div role="status">Loading terminal…</div>}>
@@ -307,15 +310,17 @@ export default function App() {
               panels={panels} setPanels={setPanels} chat={chat} branch={branch}
               ask={(prompt) => {
                 const provider = chat.lastTurn?.provider ?? "claude";
-                if (project) void agents.send(project.path, { provider, prompt }, autoEdit[provider], storedFp, false, undefined, chatKey);
+                if (project) void agents.send(project.path, { provider, prompt }, access[provider], storedFp, false, undefined, chatKey);
               }}
               stop={() => project && agents.stop(chatKey)}
+              removeFollowUp={(id) => agents.removeFollowUp(chatKey, id)} resumeFollowUps={() => agents.resumeFollowUps(chatKey)}
               status={`${(chat.turnId ? 1 : 0) + projectTasks.filter((t) => t.status === "running").length} active agents · ${providers?.filter(isReady).length ?? 0} providers connected`} />
           </Suspense>
         </div>}
       </div>
     </div>
       <Toasts />
+      {agents.usageProvider && <UsageDialog key={agents.usageProvider} provider={agents.usageProvider} onClose={agents.closeUsage} />}
     </>
   );
 }

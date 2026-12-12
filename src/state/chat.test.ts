@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { applyEvent, chatTitle, emptyChat, expandPastedText, fullText, preservesPastedMarkers, projectChats, restoreChats, saveChats, startTurn, turnInput } from "./chat";
+import { applyEvent, chatTitle, emptyChat, expandPastedText, fullText, nextFollowUp, preservesPastedMarkers, projectChats, restoreChats, saveChats, startTurn, turnInput } from "./chat";
 
 test("los chats antiguos y nuevos aparecen en su proyecto, sin mezclar tareas", () => {
   const old = startTurn(emptyChat, { provider: "codex", prompt: "  Chat anterior\ncon detalle  " }, "1");
@@ -90,6 +90,32 @@ test("restaurar: un turno a medias vuelve como error y no se guardan las tareas"
   expect(restored["/p"].turnId).toBeUndefined();
   expect(restored["/p"].messages[1]).toMatchObject({ status: "error" });
   expect(restoreChats("basura")).toEqual({});
+});
+
+test("queued follow-ups resume the same conversation in order after the active turn", () => {
+  const first = { id: "1", access: "edit", request: { provider: "claude", prompt: "También agranda el botón" } } as const;
+  const second = { ...first, id: "2", request: { ...first.request, prompt: "Conserva el texto" } };
+  let chat = startTurn(emptyChat, { provider: "claude", prompt: "Cambia el color del botón" }, "t1");
+  chat = { ...chat, followUps: [first, second] };
+  chat = applyEvent(chat, { kind: "session", session_id: "existing" });
+  expect(nextFollowUp(chat)).toBeUndefined();
+  const completion = { kind: "done", ok: true, error: null, cost_usd: null, duration_ms: null } as const;
+  chat = applyEvent(chat, completion);
+  expect(nextFollowUp(chat)).toBe(first);
+  expect(turnInput(chat, first.request, false)).toEqual({ prompt: first.request.prompt, sessionId: "existing" });
+  chat = startTurn(chat, first.request, "t2", undefined, first.id);
+  expect(chat.followUps).toEqual([second]);
+  expect(nextFollowUp(applyEvent(chat, completion))).toBe(second);
+  const paused = applyEvent(chat, { ...completion, ok: false, error: "Turn stopped" });
+  expect(paused.followUps).toEqual([second]);
+  expect(nextFollowUp(paused)).toBeUndefined();
+  expect(nextFollowUp(restoreChats({ key: chat }).key)).toBeUndefined();
+});
+
+test("la cola conserva la planificación y nunca restaura acceso total", () => {
+  const item = { id: "1", request: { provider: "codex", prompt: "Revisa" } };
+  const followUps = [{ ...item, access: "full" }, { ...item, access: "plan" }, { ...item, autoEdit: false }];
+  expect(restoreChats({ key: { messages: [], followUps } }).key.followUps?.map((m) => m.access)).toEqual(["plan", "standard"]);
 });
 
 test("el mensaje del usuario guarda lo pegado aparte y el contexto lo expande", () => {

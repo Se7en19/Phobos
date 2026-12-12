@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { listFiles, readDocument, saveDocument, type FileEntry } from "../ipc";
 import { markSaved, type Workspace } from "../state/editor";
 import { publishingGit, type ChatState } from "../state/chat";
+import { gitPublishRequest } from "../state/git";
 import { providerColor, providerNames, type ProviderId } from "../ipc";
 import { tildePath, type Project } from "../state/projects";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -10,6 +11,7 @@ import { toast } from "../ui/toast";
 import { Icon } from "../ui/Icon";
 import { ResizablePanel } from "../ui/ResizablePanel";
 import { CodeEditor } from "./CodeEditor";
+import { FollowUps } from "./FollowUps";
 import "../styles/editor.css";
 
 const Terminal = lazy(() => import("./Terminal"));
@@ -60,10 +62,14 @@ function Directory({ directory, level, ...tree }: TreeProps & { directory: strin
 
 export type Panels = { explorer: boolean; terminal: boolean; agent: boolean };
 
-function FileChat({ chat, file, provider, ask, stop, close }: { chat: ChatState; file: string | null; provider: ProviderId; ask: (prompt: string) => void; stop: () => void; close: () => void }) {
+function FileChat({ chat, file, provider, ask, stop, close, removeFollowUp, resumeFollowUps }: { chat: ChatState; file: string | null; provider: ProviderId; ask: (prompt: string) => void; stop: () => void; close: () => void; removeFollowUp: (id: string) => void; resumeFollowUps: () => void }) {
   const [draft, setDraft] = useState("");
   const busy = !!chat.turnId;
-  const send = () => { if (draft.trim() && !busy) { ask(file ? `About ${file}:\n${draft.trim()}` : draft.trim()); setDraft(""); } };
+  const text = draft.trim();
+  const git = gitPublishRequest(text);
+  const local = text === "/usage" || !!git;
+  const canSend = !!text && !(busy && git);
+  const send = () => { if (canSend) { ask(file && !local ? `About ${file}:\n${text}` : text); setDraft(""); } };
   return (
     <ResizablePanel label="File agent assistant" className="agent-panel" edge="left" min={250} max={520}>
       <div className="panel-head">
@@ -90,11 +96,12 @@ function FileChat({ chat, file, provider, ask, stop, close }: { chat: ChatState;
         ))}
       </div>
       <form style={{ padding: 12, borderTop: "1px solid var(--border)" }} onSubmit={(e) => { e.preventDefault(); send(); }}>
+        <FollowUps chat={chat} remove={removeFollowUp} resume={resumeFollowUps} />
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 6px 6px 14px", borderRadius: "var(--radius-card)", background: "var(--surface-low)", border: "1px solid var(--border)" }}>
           <input aria-label="Ask about this file" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={file ? `Ask about ${basename(file)}…` : "Ask about this project…"}
             style={{ flex: 1, minWidth: 0, border: 0, background: "transparent", color: "var(--text-primary)", font: "inherit", fontSize: 13, outline: "none" }} />
-          {busy ? <button type="button" className="btn btn-secondary btn-icon" aria-label="Stop" disabled={publishingGit(chat)} onClick={stop}><Icon name="square" size={14} /></button>
-            : <button type="submit" className="btn btn-primary btn-icon" aria-label="Send" style={{ borderRadius: 9999 }} disabled={!draft.trim()}><Icon name="arrow-up" size={14} /></button>}
+          {busy && <button type="button" className="btn btn-secondary btn-icon" aria-label="Stop" disabled={publishingGit(chat)} onClick={stop}><Icon name="square" size={14} /></button>}
+          <button type="submit" className="btn btn-primary btn-icon" aria-label={busy && !local ? "Queue message" : "Send"} style={{ borderRadius: 9999 }} disabled={!canSend}><Icon name="arrow-up" size={14} /></button>
         </div>
       </form>
     </ResizablePanel>
@@ -146,7 +153,7 @@ function Welcome({ project, recent, user, openProject, openRecent, openFile, goC
   );
 }
 
-export default function Editor({ project, workspace, update, openProject, recent, user, openRecent, goChat, panels, setPanels, chat, ask, stop, branch, status }: {
+export default function Editor({ project, workspace, update, openProject, recent, user, openRecent, goChat, panels, setPanels, chat, ask, stop, branch, status, removeFollowUp, resumeFollowUps }: {
   recent: Project[]; user: string; openRecent: (p: Project) => void; goChat: () => void;
   project: Project | null;
   workspace: Workspace;
@@ -157,6 +164,8 @@ export default function Editor({ project, workspace, update, openProject, recent
   chat: ChatState;
   ask: (prompt: string) => void;
   stop: () => void;
+  removeFollowUp: (id: string) => void;
+  resumeFollowUps: () => void;
   branch: string | null;
   status: string;
 }) {
@@ -263,7 +272,7 @@ export default function Editor({ project, workspace, update, openProject, recent
             <Suspense fallback={<div role="status">Loading terminal…</div>}><Terminal project={path} close={() => setTerminal(false)} /></Suspense>
           </ResizablePanel>}
         </main>
-        {panels.agent && <FileChat chat={chat} file={workspace.active} provider={lastProvider} ask={ask} stop={stop} close={() => setPanels((p) => ({ ...p, agent: false }))} />}
+        {panels.agent && <FileChat chat={chat} file={workspace.active} provider={lastProvider} ask={ask} stop={stop} removeFollowUp={removeFollowUp} resumeFollowUps={resumeFollowUps} close={() => setPanels((p) => ({ ...p, agent: false }))} />}
       </div>
       <footer className="statusbar">
         <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Icon name="git-branch" size={12} />{branch ?? "no repository"}</span>

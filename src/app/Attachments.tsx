@@ -3,10 +3,38 @@ import { Icon } from "../ui/Icon";
 import { Viewer } from "../ui/Viewer";
 import { CopyButton } from "../ui/CopyButton";
 import { toast } from "../ui/toast";
+import type { Msg } from "../state/chat";
 import { openPdf, readImage } from "../ipc";
 
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 const baseName = (f: string) => f.slice(f.lastIndexOf("/") + 1);
+
+export function UserMessage({ message }: { message: Extract<Msg, { role: "user" }> }) {
+  const { images = [], files = [], text, pasted } = message;
+  const photos = files.filter((path) => IMAGE.test(path));
+  const documents = files.filter((path) => !IMAGE.test(path));
+
+  return (
+    <div className="user-msg">
+      {(images.length > 0 || photos.length > 0) && (
+        <ul className="msg-attachments msg-images" aria-label="Images">
+          {images.map((path, n) => <li key={path}><Attachment path={path} image={n + 1} /></li>)}
+          {photos.map((path) => <li key={path}><Attachment path={path} /></li>)}
+        </ul>
+      )}
+      {(text || documents.length > 0) && (
+        <div className="card">
+          {documents.length > 0 && (
+            <ul className="msg-attachments" aria-label="Attachments">
+              {documents.map((path) => <li key={path}><Attachment path={path} /></li>)}
+            </ul>
+          )}
+          {text && <div className="msg-text"><PastedText text={text} pasted={pasted} /></div>}
+        </div>
+      )}
+    </div>
+  );
+}
 
 // Imagen del disco como URL de objeto; null si ya no está (las pegadas se borran a la semana).
 function useImage(path: string, enabled: boolean) {
@@ -22,7 +50,7 @@ function useImage(path: string, enabled: boolean) {
 
 // Adjunto en un mensaje enviado: miniatura de imagen (abre la vista previa), PDF (abre el visor
 // del sistema) u otro archivo referenciado (solo su nombre).
-export function Attachment({ path, image }: { path: string; image?: number }) {
+function Attachment({ path, image }: { path: string; image?: number }) {
   const isImage = image !== undefined || IMAGE.test(path);
   const url = useImage(path, isImage);
   const [open, setOpen] = useState(false);
@@ -51,7 +79,7 @@ export function Attachment({ path, image }: { path: string; image?: number }) {
 const MARKER = /(\[Pasted text #\d+ \+(\d+) lines\])/;
 
 // Texto del usuario con cada bloque pegado como enlace compacto; al pulsarlo se abre en un panel lateral.
-export function PastedText({ text, pasted }: { text: string; pasted?: Record<string, string> }) {
+function PastedText({ text, pasted }: { text: string; pasted?: Record<string, string> }) {
   const [shown, setShown] = useState<string>();
   if (!pasted) return <>{text}</>;
   const parts = text.split(MARKER);

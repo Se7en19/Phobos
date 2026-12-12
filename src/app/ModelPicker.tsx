@@ -26,7 +26,6 @@ export function ModelPicker({ provider, model, effort, ready, disabled, pick }: 
   }, []);
 
   const current = options.find((o) => o.provider === provider && o.id === model);
-  const vendor = current?.vendor ?? (provider === "claude" ? "anthropic" : provider === "codex" ? "openai" : provider);
   const shown = model ? current?.label ?? model : providerNames[provider];
 
   const groups = useMemo(() => {
@@ -42,7 +41,7 @@ export function ModelPicker({ provider, model, effort, ready, disabled, pick }: 
 
   const place = () => {
     const r = button.current!.getBoundingClientRect();
-    pop.current!.style.right = `${Math.max(8, innerWidth - r.right)}px`;
+    pop.current!.style.right = `${Math.max(8, Math.min(innerWidth - r.right, innerWidth - 348))}px`;
     pop.current!.style.bottom = `${innerHeight - r.top + 8}px`;
   };
   const choose = (p: ProviderId, id: string) => { pick(p, id); pop.current?.hidePopover(); };
@@ -53,10 +52,8 @@ export function ModelPicker({ provider, model, effort, ready, disabled, pick }: 
   return (
     <>
       <button ref={button} type="button" className="tray-model" disabled={disabled} popoverTarget="model-pop" aria-label={`Model: ${providerNames[provider]} ${shown}`}>
-        <VendorIcon vendor={vendor} size={14} />
         <span className="tray-model-name">{shown}</span>
         {effort && efforts.length > 0 && <span className="tray-model-effort">{cap(effort)}</span>}
-        <Icon name="chevron-down" size={14} />
       </button>
       <div ref={pop} id="model-pop" popover="auto" className="model-pop model-picker"
         onBeforeToggle={(e) => { if (e.newState === "open") { place(); setQuery(""); } }}>

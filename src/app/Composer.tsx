@@ -1,29 +1,62 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Icon } from "../ui/Icon";
 import { usePrefs } from "../state/prefs";
 import { TrustDialog } from "./TrustDialog";
+import { AgentMenus } from "./AgentMenus";
 import { ModelPicker } from "./ModelPicker";
 import { Popover } from "../ui/Popover";
 import { BranchMenu } from "./BranchMenu";
 import { Viewer } from "../ui/Viewer";
+import { FollowUps } from "./FollowUps";
 import { toast } from "../ui/toast";
-import { saveImage, searchFiles, providerNames, isReady, type ProjectConfig, type ProviderId, type ProviderStatus } from "../ipc";
+import { saveImage, searchFiles, providerNames, isReady, type ProjectConfig, type AgentAccess, type ProviderId, type ProviderStatus } from "../ipc";
 import { tildePath, type Project } from "../state/projects";
 import type { ChatState, TurnRequest } from "../state/chat";
 import { expandPastedText, preservesPastedMarkers, publishingGit } from "../state/chat";
 import { gitPublishRequest } from "../state/git";
 
 export const chatProviders: ProviderId[] = ["claude", "codex", "opencode", "command"];
-export type Agent = { chat: ChatState; trust: "yes" | "no" | "changed"; hasSharedConfig: boolean; skills: string[]; onTrust: (config: ProjectConfig) => void; send: (request: TurnRequest, autoEdit: boolean) => void; stop: () => void; retry: (autoEdit: boolean) => void };
-export type EditModes = Record<ProviderId, boolean>;
+export type Agent = { chat: ChatState; trust: "yes" | "no" | "changed"; hasSharedConfig: boolean; skills: string[]; onTrust: (config: ProjectConfig) => void; send: (request: TurnRequest, access: AgentAccess | "full") => void; stop: () => void; retry: (access: AgentAccess) => void; removeFollowUp: (id: string) => void; resumeFollowUps: () => void };
+export type AccessModes = Record<ProviderId, AgentAccess>;
 
 const rel = (project: Project, f: string) => (f.startsWith(`${project.path}/`) ? f.slice(project.path.length + 1) : f);
 const baseName = (f: string) => f.slice(f.lastIndexOf("/") + 1);
 
-// Barra de tareas: bandeja de archivos sobre una hoja con el texto, y debajo modo, modelo y envío.
-export function Composer({ project, recent, user, branch, providers, agent, autoEdit, setAutoEdit, openProject, pickFolder, refreshBranch, openSettings }: {
-  project: Project; recent: Project[]; user: string; branch: string | null; providers: ProviderStatus[] | null; agent: Agent; autoEdit: EditModes; setAutoEdit: (provider: keyof EditModes, enabled: boolean) => void;
+type Dictation = {
+  lang: string;
+  start(): void;
+  stop(): void;
+  abort(): void;
+  onresult: (event: { results: { transcript: string }[][] }) => void;
+  onerror: (event: { error: string }) => void;
+  onend: () => void;
+};
+
+function Microphone({ onText }: { onText: (value: string) => void }) {
+  const speech = window as Window & { SpeechRecognition?: new () => Dictation; webkitSpeechRecognition?: new () => Dictation };
+  const Recognition = speech.SpeechRecognition ?? speech.webkitSpeechRecognition;
+  const [active, setActive] = useState<Dictation>();
+  useEffect(() => () => { active?.abort(); }, [active]);
+
+  function toggle() {
+    if (active) return active.stop();
+    if (!Recognition) return;
+    const session = new Recognition();
+    session.lang = navigator.language;
+    session.onresult = (event) => onText(event.results[0][0].transcript);
+    session.onerror = ({ error }) => { if (error !== "aborted") toast("Dictation unavailable. Check microphone access.", "error"); };
+    session.onend = () => setActive(undefined);
+    try { session.start(); setActive(session); }
+    catch { toast("Could not start dictation", "error"); }
+  }
+
+  const label = !Recognition ? "Dictation unavailable on this system" : active ? "Stop dictation" : "Dictate message";
+  return <button type="button" className="tray-icon" aria-label={label} title={label} disabled={!Recognition} aria-pressed={!!active} onClick={toggle}><Icon name={active ? "square" : "mic"} size={18} /></button>;
+}
+
+export function Composer({ project, recent, user, branch, providers, agent, access, setAccess, openProject, pickFolder, refreshBranch, openSettings }: {
+  project: Project; recent: Project[]; user: string; branch: string | null; providers: ProviderStatus[] | null; agent: Agent; access: AccessModes; setAccess: (provider: ProviderId, value: AgentAccess) => void;
   openProject: (p: Project) => void; pickFolder: () => void; refreshBranch: () => void; openSettings: (page: string) => void;
 }) {
   const [text, setText] = useState("");
@@ -33,6 +66,8 @@ export function Composer({ project, recent, user, branch, providers, agent, auto
   const [pastedText, setPastedText] = useState<Record<string, string>>({});
   const pasteNumber = useRef(0);
   const [askTrust, setAskTrust] = useState(false);
+  const [fullAccess, setFullAccess] = useState<ProviderId>();
+  const confirmFull = useRef<HTMLDialogElement>(null);
   const [selected, setSelected] = useState<ProviderId>();
   const [models, setModels] = useState<Partial<Record<ProviderId, string>>>({});
   const [planPath, setPlanPath] = useState("");
@@ -43,6 +78,12 @@ export function Composer({ project, recent, user, branch, providers, agent, auto
   const [search, setSearch] = useState<{ path: string; directory: boolean }[]>([]);
   const [searchError, setSearchError] = useState("");
   const area = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const input = area.current;
+    if (!input || CSS.supports("field-sizing: content")) return;
+    input.style.height = "auto";
+    input.style.height = `${input.scrollHeight}px`;
+  }, [text]);
   const last = agent.chat.lastTurn;
   const prefs = usePrefs();
   const readyId = (id: string) => !!providers?.some((p) => p.id === id && isReady(p));
@@ -51,12 +92,16 @@ export function Composer({ project, recent, user, branch, providers, agent, auto
   const ready = !!info && isReady(info);
   const model = models[provider] ?? (last?.provider === provider ? last.model : undefined) ?? prefs.models[provider]?.model ?? "";
   const claude = provider === "claude";
-  const approving = !(autoEdit.claude && agent.trust === "yes");
+  const trusted = agent.trust === "yes";
+  const queued = !!agent.chat.followUps?.length;
+  const normalAccess = claude && !trusted && access[provider] === "edit" ? "standard" : access[provider];
+  const currentAccess = fullAccess === provider && trusted && !queued ? "full" : normalAccess;
   const handoff = !!last && last.provider !== provider;
   const streaming = !!agent.chat.turnId;
   const publishing = publishingGit(agent.chat);
   const git = !files.length && !pasted.length && gitPublishRequest(text);
-  const canSend = (ready || !!git) && !streaming && text.trim().length > 0;
+  const usage = !files.length && !pasted.length && text.trim() === "/usage";
+  const canSend = (ready || !!git || usage) && !(streaming && git) && text.trim().length > 0;
   const canSee = provider !== "command";
   const before = text.slice(0, cursor);
   const slash = before.match(/^\/(\S*)$/);
@@ -73,7 +118,7 @@ export function Composer({ project, recent, user, branch, providers, agent, auto
   }, [kind, query, project.path]);
   useEffect(() => { setActiveOption(0); }, [kind, query]);
   const commands = [
-    { label: "/usage", detail: "Account usage", action: "/usage" },
+    { label: "/usage", detail: "Usage limits", action: "/usage" },
     { label: "/commit-push", detail: "Commit and publish changes", action: "/commit-push" },
     { label: "/push", detail: "Publish existing commits", action: "/push" },
     ...["Overview", "Appearance", "Connections", "Models & defaults", "Usage & limits", "Skills", "Plugins", "MCP servers", "Hooks", "Rules", "Project settings"].map((page) => ({ label: page, detail: "Settings", action: `settings:${page}` })),
@@ -100,7 +145,7 @@ export function Composer({ project, recent, user, branch, providers, agent, auto
   // Solo se avisa cuando algo falla; con el proveedor listo no hay texto.
   const status = publishing ? "Publishing Git changes…"
     : streaming ? "Streaming response…"
-    : git ? ""
+    : git || usage ? ""
     : providers === null ? "Checking providers…"
     : info?.binary && !info.chat_supported ? "Chat requires OpenCode 2.5.1 or a newer 2.x release"
     : ready ? ""
@@ -142,12 +187,14 @@ export function Composer({ project, recent, user, branch, providers, agent, auto
   }
   const dropImage = (path: string) => { setPreview(undefined); setPasted((c) => { c.filter((x) => x.path === path).forEach((x) => URL.revokeObjectURL(x.url)); return c.filter((x) => x.path !== path); }); };
 
-  function submit() {
+  function submit(confirmed = false) {
     if (!canSend) return;
+    if (currentAccess === "full" && !git && !usage && !confirmed) return confirmFull.current?.showModal();
     const expanded = expandPastedText(text, pastedText).trim();
     const refs = files.map((f) => rel(project, f)).map((r) => (/\s/.test(r) ? `"${r}"` : r)).map((r) => (claude ? `@${r}` : r)).join(" ");
     agent.send({ provider, prompt: refs ? `${refs}\n\n${expanded}` : expanded, model: model.trim() || undefined, effort: prefs.models[provider]?.effort, shown: { text: text.trim(), files, pasted: pastedText }, images: canSee && pasted.length ? pasted.map((x) => x.path) : undefined, planPath: handoff ? planPath.trim() || undefined : undefined, skill: agent.trust === "yes" && agent.skills.includes(skill) ? skill : undefined },
-      claude ? !approving : autoEdit[provider]);
+      currentAccess);
+    setFullAccess(undefined);
     setPreview(undefined); pasted.forEach((x) => URL.revokeObjectURL(x.url)); setPasted([]);
     setText(""); setPastedText({}); setFiles([]); setPlanPath(""); setSkill("");
   }
@@ -163,8 +210,17 @@ export function Composer({ project, recent, user, branch, providers, agent, auto
           <button type="button" className="btn btn-secondary" style={{ height: 28, padding: "0 10px", flexShrink: 0 }} onClick={() => setAskTrust(true)}>Trust project</button>
         </div>
       )}
+      <dialog ref={confirmFull} className="dialog" aria-labelledby="confirm-full-title">
+        <div className="dialog-head" id="confirm-full-title">Dar acceso total a {providerNames[provider]}</div>
+        <div className="dialog-body">Para este mensaje, el agente podrá ejecutar comandos y modificar archivos incluso fuera de {project.name} sin pedir autorización. Después recuperará sus permisos anteriores.</div>
+        <div className="dialog-foot">
+          <button type="button" className="btn btn-secondary" onClick={() => confirmFull.current?.close()}>Cancelar</button>
+          <button type="button" className="btn btn-danger" onClick={() => { confirmFull.current?.close(); submit(true); }}>Permitir y enviar</button>
+        </div>
+      </dialog>
       {askTrust && <TrustDialog path={project.path} onTrust={agent.onTrust} onClose={() => setAskTrust(false)} />}
       {preview && <Viewer kind="image" title="Pasted image" onClose={() => setPreview(undefined)}><img className="viewer-img" src={preview} alt="Pasted image" /></Viewer>}
+      <div className="chat-col"><FollowUps chat={agent.chat} remove={agent.removeFollowUp} resume={agent.resumeFollowUps} /></div>
       <div className="chat-col tray">
         {trigger && <div className="composer-suggestions" role="listbox" id="composer-suggestions" aria-label={kind === "slash" ? "Slash commands" : "Project files"}>
           <div className="composer-suggestions-title">{kind === "slash" ? "Slash commands" : "Project files and folders"}</div>
@@ -187,57 +243,36 @@ export function Composer({ project, recent, user, branch, providers, agent, auto
             ))}
           </ul>
         )}
+        {handoff && (
+          <div className="tray-handoff">
+            <span>Recent messages will be sent to {providerNames[provider]}.</span>
+            <input className="btn btn-secondary" type="text" aria-label="Optional project plan path" placeholder="docs/plans/… (optional)" value={planPath} maxLength={1024} onChange={(e) => setPlanPath(e.target.value)} />
+          </div>
+        )}
         <div className="tray-sheet">
-          {handoff && (
-            <div className="tray-handoff">
-              <span>Recent messages will be sent to {providerNames[provider]}.</span>
-              <input className="btn btn-secondary" type="text" aria-label="Optional project plan path" placeholder="docs/plans/… (optional)" value={planPath} maxLength={1024} onChange={(e) => setPlanPath(e.target.value)} />
-            </div>
-          )}
+          <button type="button" aria-label="Attach files" title="Reference files in your message (Ctrl+U)" className="tray-icon" onClick={() => void attach()}><Icon name="plus" size={20} /></button>
           <label htmlFor="composer" className="sr-only">Ask anything or assign a task</label>
-          <textarea id="composer" ref={area} rows={2} placeholder="Describe a task or ask a question" value={text} aria-autocomplete="list" aria-controls={trigger ? "composer-suggestions" : undefined} aria-activedescendant={trigger && options.length ? `composer-option-${Math.min(activeOption, options.length - 1)}` : undefined}
+          <textarea id="composer" ref={area} rows={1} placeholder="Describe una tarea o haz una pregunta" value={text} aria-autocomplete="list" aria-controls={trigger ? "composer-suggestions" : undefined} aria-activedescendant={trigger && options.length ? `composer-option-${Math.min(activeOption, options.length - 1)}` : undefined}
             onSelect={(e) => setCursor(e.currentTarget.selectionStart)}
             onChange={(e) => { if (preservesPastedMarkers(text, e.target.value, pastedText)) { setText(e.target.value); setCursor(e.target.selectionStart); setDismissed(false); } else toast("Select the whole pasted text marker to remove it", "error"); }} onPaste={(e) => void onPaste(e)}
             onKeyDown={(e) => {
               if (trigger && e.key === "Escape") { e.preventDefault(); setDismissed(true); }
+              else if (usage && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); }
               else if (trigger && options.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); setActiveOption((current) => (current + (e.key === "ArrowDown" ? 1 : -1) + options.length) % options.length); }
               else if (trigger && options.length && (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) && !e.nativeEvent.isComposing) { e.preventDefault(); chooseOption(Math.min(activeOption, options.length - 1)); }
               else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); }
-              else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "u") { e.preventDefault(); if (!streaming) void attach(); }
+              else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "u") { e.preventDefault(); void attach(); }
             }} />
-          <div className="tray-bar">
-            <div className="tray-left">
-              <button type="button" aria-label="Attach files" title="Reference files in your message (Ctrl+U)" className="tray-icon" disabled={streaming} onClick={() => void attach()}><Icon name="plus" /></button>
-              {claude ? (
-                <button type="button" className="tray-chip" aria-pressed={!approving} disabled={streaming || agent.trust !== "yes"}
-                  title={agent.trust !== "yes" ? "Trust the project to allow Auto" : autoEdit.claude ? "Auto: Claude edits files without asking" : "Ask: Claude only reads until it can ask before each edit"}
-                  onClick={() => setAutoEdit("claude", !autoEdit.claude)}>{approving ? "Ask" : "Auto"}</button>
-              ) : (
-                <select aria-label={`${providerNames[provider]} permissions`} className="tray-chip" value={autoEdit[provider] ? "edit" : "read"} disabled={streaming}
-                  onChange={(e) => setAutoEdit(provider, e.target.value === "edit")}>
-                  <option value="edit">Auto</option>
-                  <option value="read">{provider === "codex" ? "Read only" : "Plan"}</option>
-                </select>
-              )}
-              {agent.trust === "yes" && agent.skills.length > 0 && (
-                <select aria-label="Skill for this turn" className="tray-chip" value={agent.skills.includes(skill) ? skill : ""} disabled={streaming} onChange={(e) => setSkill(e.target.value)}>
-                  <option value="">No skill</option>
-                  {agent.skills.map((name) => <option key={name} value={name}>{name}</option>)}
-                </select>
-              )}
-            </div>
-            <div className="tray-right">
-              <ModelPicker provider={provider} model={model} effort={prefs.models[provider]?.effort} ready={readyId} disabled={streaming}
-                pick={(p, m) => { setSelected(p); setModels((c) => ({ ...c, [p]: m })); }} />
-              {streaming ? (
-                <button type="button" className="tray-send" data-stop aria-label="Stop generation" disabled={publishing} onClick={agent.stop}><Icon name="square" size={14} /></button>
-              ) : (
-                <button type="button" className="tray-send" aria-label="Send task" disabled={!canSend} onClick={submit}><Icon name="arrow-up" /></button>
-              )}
-            </div>
-          </div>
+          {streaming && (
+            <button type="button" className="tray-send" data-stop aria-label="Stop generation" disabled={publishing} onClick={agent.stop}><Icon name="square" size={14} /></button>
+          )}
+          {text.trim() ? (
+            <button type="button" className="tray-send" aria-label={streaming && !usage ? "Queue message" : "Send task"} disabled={!canSend} onClick={() => submit()}><Icon name="arrow-up" /></button>
+          ) : !streaming && (
+            <Microphone onText={(value) => { setText((draft) => draft.trim() ? draft : value); area.current?.focus(); }} />
+          )}
         </div>
-        <div className="tray-status">
+        <div className="tray-bar">
           <div className="tray-where">
             <Popover id="workspace-pop" label={`Workspace ${project.name}`} trigger={<><Icon name="folder" size={14} /><span>{project.name}</span><Icon name="chevron-down" size={14} /></>}>
               {(close) => (
@@ -255,9 +290,24 @@ export function Composer({ project, recent, user, branch, providers, agent, auto
               )}
             </Popover>
             <BranchMenu path={project.path} branch={branch} disabled={streaming} changed={refreshBranch} />
+            {agent.trust === "yes" && agent.skills.length > 0 && (
+              <select aria-label="Skill for this turn" className="tray-chip" value={agent.skills.includes(skill) ? skill : ""} disabled={streaming} onChange={(e) => setSkill(e.target.value)}>
+                <option value="">No skill</option>
+                {agent.skills.map((name) => <option key={name} value={name}>{name}</option>)}
+              </select>
+            )}
           </div>
-          {status && <span className="tabular-nums" aria-live="polite">{status}</span>}
+          <div className="tray-right">
+            <ModelPicker provider={provider} model={model} effort={prefs.models[provider]?.effort} ready={readyId} disabled={streaming}
+              pick={(p, m) => { setFullAccess(undefined); setSelected(p); setModels((c) => ({ ...c, [p]: m })); }} />
+            <AgentMenus provider={provider} access={currentAccess} trusted={trusted} busy={streaming} queued={queued} review={() => setAskTrust(true)}
+              change={(value) => {
+                setFullAccess(value === "full" ? provider : undefined);
+                if (value !== "full") setAccess(provider, value);
+              }} />
+          </div>
         </div>
+        {status && <span className="tray-status tabular-nums" aria-live="polite">{status}</span>}
       </div>
     </section>
   );

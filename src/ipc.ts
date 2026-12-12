@@ -11,6 +11,7 @@ export type ProviderStatus = {
   board_supported: boolean;
   check_ms: number;
 };
+export type AgentAccess = "standard" | "edit" | "plan";
 export type ProviderId = ProviderStatus["id"];
 export const providerNames: Record<ProviderId, string> = {
   claude: "Claude Code", codex: "Codex", opencode: "OpenCode", command: "Command Code",
@@ -30,7 +31,7 @@ export const providerUsage = (provider: ProviderId) => invoke<unknown>("provider
 export const providerColor = (id: ProviderId) => `var(--provider-${id})`;
 export const isReady = (p: ProviderStatus) => !!p.binary && p.chat_supported && p.signed_in !== false;
 
-export const startTurn = (a: { turnId: string; projectPath: string; provider: ProviderId; prompt: string; sessionId?: string; model?: string; effort?: string; autoEdit: boolean; trustedFingerprint?: string; skill?: string; graphAfterTurn: boolean; boardTask?: boolean; images?: string[] }) =>
+export const startTurn = (a: { turnId: string; projectPath: string; provider: ProviderId; prompt: string; sessionId?: string; model?: string; effort?: string; access: AgentAccess | "full"; trustedFingerprint?: string; skill?: string; graphAfterTurn: boolean; boardTask?: boolean; images?: string[] }) =>
   invoke<void>("start_turn", a);
 /** Guarda la imagen pegada en la caché de la app y devuelve su ruta. */
 export const readImage = (path: string) => invoke<ArrayBuffer>("read_image", { path });

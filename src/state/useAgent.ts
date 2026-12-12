@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { startTurn as ipcStart, stopTurn, providerUsage, gitCommitPush } from "../ipc";
-import { applyEvent, emptyChat, loadChats, saveChats, startTurn, turnInput, type AgentEvent, type ChatState, type TurnRequest } from "./chat";
+import { startTurn as ipcStart, stopTurn, gitCommitPush } from "../ipc";
+import { applyEvent, emptyChat, loadChats, saveChats, startTurn, turnInput, nextFollowUp, type AgentEvent, type ChatState, type TurnRequest } from "./chat";
 import { graphAfterTurn } from "./projects";
 import { taskChatKey } from "./tasks";
 import { debug, log } from "./log";
-import { formatQuota, recordTurn } from "./usage";
-import { providerNames, type ProviderId } from "../ipc";
+import { recordTurn } from "./usage";
+import { providerNames, type AgentAccess, type ProviderId } from "../ipc";
 import { toast } from "../ui/toast";
 import { gitPublishRequest } from "./git";
 
@@ -14,6 +14,7 @@ type Envelope = AgentEvent & { turn_id: string };
 
 export function useAgent() {
   const [chats, setChats] = useState<Record<string, ChatState>>(loadChats);
+  const [usageProvider, setUsageProvider] = useState<ProviderId>();
   const turns = useRef(new Map<string, { key: string; path: string; stopped: boolean; provider: ProviderId; git?: boolean }>());
   const listener = useRef<Promise<UnlistenFn> | null>(null);
   const chatsRef = useRef(chats);
@@ -49,26 +50,36 @@ export function useAgent() {
     return () => { active = false; off.then((f) => f(), () => {}); };
   }, []);
 
-  const send = useCallback(async (path: string, request: TurnRequest, autoEdit: boolean, trustedFingerprint?: string, retry = false, taskId?: string, chatKey = path) => {
+  const send = useCallback(async (path: string, request: TurnRequest, access: AgentAccess | "full", trustedFingerprint?: string, retry = false, taskId?: string, chatKey = path, followUpId?: string) => {
     const key = taskId ? taskChatKey(taskId) : chatKey;
-    if ([...turns.current.values()].some((turn) => turn.key === key)) return;
-    const chat = taskId ? emptyChat : chats[key] ?? emptyChat;
-    const local = !taskId && !retry && !request.shown?.files.length && !request.images?.length ? (request.shown?.text ?? request.prompt).trim() : "";
+    const chat = taskId ? emptyChat : chatsRef.current[key] ?? emptyChat;
+    const local = !taskId && !retry && !followUpId && !request.shown?.files.length && !request.images?.length ? (request.shown?.text ?? request.prompt).trim() : "";
+    if (local === "/usage") { setUsageProvider(request.provider); return; }
     const git = gitPublishRequest(local);
     if (git && [...turns.current.values()].some((turn) => turn.path === path)) {
       toast("Wait for the active project turn to finish before publishing.", "error");
       return;
     }
-    if (git || local === "/usage") {
+    const running = !!chat.turnId || [...turns.current.values()].some((turn) => turn.key === key);
+    if (running || (!followUpId && !retry && !git && chat.followUps?.length)) {
+      if (taskId || retry || followUpId || git || access === "full") return;
+      const item = { id: crypto.randomUUID(), request, access, trustedFingerprint };
+      setChats((current) => {
+        const previous = current[key] ?? emptyChat;
+        return { ...current, [key]: { ...previous, projectPath: path, followUps: [...(previous.followUps ?? []), item] } };
+      });
+      return;
+    }
+    if (git) {
       const turnId = crypto.randomUUID();
-      const turn = { key, path, stopped: false, provider: request.provider, git: !!git };
+      const turn = { key, path, stopped: false, provider: request.provider, git: true };
       turns.current.set(turnId, turn);
       setChats((c) => {
         const previous = c[key] ?? emptyChat;
-        return { ...c, [key]: { ...startTurn(previous, request, turnId, git ? "git" : undefined), sessionId: previous.sessionId, lastTurn: previous.lastTurn, projectPath: path, updatedAt: Date.now() } };
+        return { ...c, [key]: { ...startTurn(previous, request, turnId, "git"), sessionId: previous.sessionId, lastTurn: previous.lastTurn, projectPath: path, updatedAt: Date.now() } };
       });
       try {
-        const text = git ? await gitCommitPush(path, git.message) : formatQuota(await providerUsage(request.provider));
+        const text = await gitCommitPush(path, git.message);
         setChats((c) => c[key]?.turnId === turnId ? { ...c, [key]: applyEvent(applyEvent(c[key], { kind: "text", text }), { kind: "done", ok: !turn.stopped, error: turn.stopped ? "Turn stopped" : null, cost_usd: null, duration_ms: null }) } : c);
       } catch (e) {
         setChats((c) => c[key]?.turnId === turnId ? { ...c, [key]: applyEvent(c[key], { kind: "done", ok: false, error: turn.stopped ? "Turn stopped" : String(e), cost_usd: null, duration_ms: null }) } : c);
@@ -80,12 +91,12 @@ export function useAgent() {
     const turn = { key, path, stopped: false, provider: request.provider };
     log("info", `${providerNames[request.provider]}: turn started${taskId ? " (board task)" : ""}${request.model ? ` with ${request.model}` : ""}`);
     turns.current.set(turnId, turn);
-    setChats((c) => ({ ...c, [key]: { ...startTurn(taskId ? emptyChat : c[key] ?? emptyChat, request, turnId), projectPath: path, updatedAt: Date.now() } }));
+    setChats((c) => ({ ...c, [key]: { ...startTurn(taskId ? emptyChat : c[key] ?? emptyChat, request, turnId, undefined, followUpId), projectPath: path, updatedAt: Date.now() } }));
     try {
       if (!listener.current) throw new Error("Chat is still starting");
       await listener.current;
       if (turn.stopped) throw new Error("Turn stopped");
-      await ipcStart({ turnId, projectPath: path, provider: request.provider, model: request.model, effort: request.effort, prompt, sessionId, autoEdit, trustedFingerprint, skill: request.skill, graphAfterTurn: !taskId && graphAfterTurn(path), boardTask: !!taskId, images: request.images });
+      await ipcStart({ turnId, projectPath: path, provider: request.provider, model: request.model, effort: request.effort, prompt, sessionId, access, trustedFingerprint, skill: request.skill, graphAfterTurn: !taskId && graphAfterTurn(path), boardTask: !!taskId, images: request.images });
       if (turn.stopped) await stopTurn(turnId);
     } catch (e) {
       turns.current.delete(turnId);
@@ -93,7 +104,29 @@ export function useAgent() {
       log(turn.stopped ? "warn" : "error", `${providerNames[request.provider]}: ${error}`);
       setChats((c) => c[key]?.turnId === turnId ? { ...c, [key]: applyEvent(c[key], { kind: "done", ok: false, error, cost_usd: null, duration_ms: null }) } : c);
     }
-  }, [chats]);
+  }, []);
+
+  useEffect(() => {
+    for (const [key, chat] of Object.entries(chats)) {
+      const message = nextFollowUp(chat);
+      if (message && chat.projectPath) {
+        void send(chat.projectPath, message.request, message.access, message.trustedFingerprint, false, undefined, key, message.id);
+      }
+    }
+  }, [chats, send]);
+
+  const removeFollowUp = useCallback((key: string, id: string) => {
+    setChats((current) => {
+      const chat = current[key];
+      if (!chat?.followUps?.some((item) => item.id === id)) return current;
+      const followUps = chat.followUps.filter((item) => item.id !== id);
+      return { ...current, [key]: { ...chat, followUps, followUpsPaused: !!followUps.length && chat.followUpsPaused } };
+    });
+  }, []);
+
+  const resumeFollowUps = useCallback((key: string) => {
+    setChats((current) => current[key]?.followUpsPaused ? { ...current, [key]: { ...current[key], followUpsPaused: false } } : current);
+  }, []);
 
   const stop = useCallback((key: string) => {
     const entry = [...turns.current].find(([, turn]) => turn.key === key);
@@ -104,11 +137,11 @@ export function useAgent() {
     }
   }, []);
 
-  const retry = useCallback((path: string, autoEdit: boolean, trustedFingerprint: string | undefined, chatKey = path) => {
+  const retry = useCallback((path: string, access: AgentAccess, trustedFingerprint: string | undefined, chatKey = path) => {
     const chat = chats[chatKey];
     const last = chat?.messages.at(-1);
     if (last?.role === "assistant" && last.status === "error" && !last.local && chat.lastTurn) {
-      send(path, chat.lastTurn, autoEdit, trustedFingerprint, true, undefined, chatKey);
+      send(path, chat.lastTurn, access, trustedFingerprint, true, undefined, chatKey);
     }
   }, [chats, send]);
 
@@ -117,5 +150,5 @@ export function useAgent() {
     setChats((current) => { const next = { ...current }; delete next[key]; return next; });
   }, []);
 
-  return { chats, send, stop, retry, removeChat };
+  return { chats, send, stop, retry, removeChat, removeFollowUp, resumeFollowUps, usageProvider, closeUsage: () => setUsageProvider(undefined) };
 }
