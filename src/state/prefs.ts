@@ -1,3 +1,4 @@
+import { resolveLocale, setLanguage } from "./i18n";
 import { useSyncExternalStore } from "react";
 // Preferencias de apariencia, guardadas en localStorage.
 export type ThemePref = "system" | "light" | "dark";
@@ -12,6 +13,8 @@ export type Prefs = {
   launchAnimation: boolean; openLast: boolean; startMode: "chat" | "editor";
   locale: string; timeFormat: "system" | "12h" | "24h";
   profileName: string;
+  personalRules?: string;
+  personalMcp?: string;
   /** "provider" ids; el modelo y el esfuerzo salen de `models`. */
   defaultChat: string;
   models: Record<string, ModelPref>;
@@ -30,7 +33,7 @@ export const COMMANDS = {
 const KEY = "phobos.prefs";
 const DEFAULTS: Prefs = {
   theme: "system", accent: null, reduceMotion: false, density: "comfortable", sidebar: "left",
-  launchAnimation: true, openLast: true, startMode: "chat", locale: "en-US", timeFormat: "system",
+  launchAnimation: true, openLast: true, startMode: "chat", locale: "es-MX", timeFormat: "system",
   profileName: "", defaultChat: "claude", models: {},
   editorFont: "JetBrains Mono", fontSize: 13, shell: "", scrollback: 10000, keys: {}, verbose: false, projectsFolder: "",
 };
@@ -42,7 +45,9 @@ export function resolveTheme(pref: ThemePref, isSystemDark: boolean): "light" | 
 
 export function loadPrefs(): Prefs {
   try {
-    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
+    const prefs: Prefs = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
+    if (prefs.locale !== "system") prefs.locale = resolveLocale(prefs.locale);
+    return prefs;
   } catch {
     return DEFAULTS;
   }
@@ -69,6 +74,7 @@ function snapshot(): Prefs {
 }
 
 export function applyPrefs(p: Prefs) {
+  setLanguage(p.locale);
   const root = document.documentElement;
   const theme = resolveTheme(p.theme, systemDark().matches);
   root.dataset.theme = theme;

@@ -1,5 +1,6 @@
 "use client";
 
+import { locale, t } from "@/state/i18n";
 import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import Markdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -115,13 +116,13 @@ function CodeBlock({ language, code, open, options }: StreamingCodeProps & { opt
   if (options.components?.code) return options.components.code({ code, language, open });
   const shell = SHELL.has(language);
   const diff = language === "diff" || language === "patch";
-  const label = shell ? "Terminal" : language ? languageName(language) : "text";
+  const label = shell ? t("Terminal") : language ? languageName(language) : t("text");
   const lines = code.split("\n");
   return (
     <figure className="code-block" data-shell={shell || undefined}>
       <figcaption className="code-head">
-        <span>{label}{open && <small> · writing</small>}</span>
-        <CopyButton text={code} label={shell ? "Copy commands" : "Copy " + label} showLabel onCopy={() => options.onCopy?.(code, language)} />
+        <span>{label}{open && <small> · {t("writing")}</small>}</span>
+        <CopyButton text={code} label={shell ? t("Copy commands") : t("Copy {0}", label)} showLabel onCopy={() => options.onCopy?.(code, language)} />
       </figcaption>
       <pre tabIndex={0}><code>{lines.map((line, i) => (
         <span key={i} className="code-line"
@@ -170,7 +171,7 @@ const BlockView = memo(function BlockView({ raw, tail, options }: { raw: string;
 
 export function StreamingMessage({ content, streaming = false, role = "assistant", lineNumbers, onCopy, components, label, className, children }: StreamingMessageProps) {
   const user = role === "user";
-  const options = useMemo(() => ({ components, lineNumbers, onCopy }), [components, lineNumbers, onCopy]);
+  const options = useMemo(() => ({ components, lineNumbers, onCopy }), [components, lineNumbers, onCopy, locale()]);
   const blocks = useMemo(() => parseMarkdownBlocks(content, streaming), [content, streaming]);
   const [announcement, setAnnouncement] = useState("");
   useEffect(() => {
@@ -178,13 +179,13 @@ export function StreamingMessage({ content, streaming = false, role = "assistant
   }, [streaming]);
   return (
     <>
-      <article aria-label={label ?? (user ? "Your message" : "Assistant message")} aria-busy={streaming || undefined}
+      <article aria-label={label ?? (user ? t("Your message") : t("Assistant message"))} aria-busy={streaming || undefined}
         className={cn("message-markdown", user && "message-bubble", className)}>
         {children}
         {blocks.map((raw, i) => <BlockView key={i} raw={raw} tail={streaming && i === blocks.length - 1} options={options} />)}
         {streaming && !blocks.length && <span aria-hidden="true" data-caret="" />}
       </article>
-      {!user && <span className="sr-only" role="status">{announcement}</span>}
+      {!user && <span className="sr-only" role="status">{t(announcement)}</span>}
     </>
   );
 }

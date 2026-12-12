@@ -1,3 +1,4 @@
+import { t } from "@/state/i18n";
 import { useEffect, useId, useState } from "react";
 
 // La órbita es una elipse inclinada. La luna comparte su proyección y cambia de plano en los extremos.
@@ -99,7 +100,7 @@ export function SplashMark() {
   }, []);
   const angle = REST - (1 - p) ** 3 * Math.PI * 1.5;
   return (
-    <svg width="224" height="160" viewBox="-11.2 5 134.4 96" fill="none" aria-label="Phobos mark">
+    <svg width="224" height="160" viewBox="-11.2 5 134.4 96" fill="none" aria-label={t("Phobos mark")}>
       <Scene angle={angle} draw={Math.min(1, p * 2)} size={224} />
     </svg>
   );

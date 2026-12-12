@@ -7,13 +7,17 @@ pub struct Turn {
     pub prompt: String,
     pub session_id: Option<String>,
     pub model: Option<String>,
+    pub servers: Vec<Value>,
 }
 
 impl Turn {
     pub fn run(self, input: impl Write, output: impl BufRead, mut emit: impl FnMut(AgentEvent)) -> Result<(), String> {
         let mut acp = Connection { input, output: output.lines(), id: 0 };
-        acp.request("initialize", json!({"protocolVersion": 1, "clientCapabilities": {}}), |_| {})?;
-        let mut params = json!({"cwd": self.cwd, "mcpServers": []});
+        let init = acp.request("initialize", json!({"protocolVersion": 1, "clientCapabilities": {}}), |_| {})?;
+        if !self.servers.is_empty() && init["agentCapabilities"]["mcpCapabilities"]["http"] != true {
+            return Err("Command Code does not advertise HTTP MCP support".into());
+        }
+        let mut params = json!({"cwd": self.cwd, "mcpServers": self.servers});
         let method = if let Some(id) = &self.session_id {
             params["sessionId"] = json!(id);
             "session/load"
@@ -105,7 +109,7 @@ mod tests {
 
     #[test]
     fn enables_edits_before_prompting_and_rejects_operations_requiring_approval() {
-        let replies = r#"{"id":1,"result":{"protocolVersion":1}}
+        let replies = r#"{"id":1,"result":{"protocolVersion":1,"agentCapabilities":{"mcpCapabilities":{"http":true}}}}
 {"id":2,"result":{"sessionId":"session-1"}}
 {"id":3,"result":{}}
 {"id":50,"method":"session/request_permission","params":{"options":[{"kind":"allow_once","optionId":"allow"},{"kind":"reject_once","optionId":"deny"}]}}
@@ -113,11 +117,12 @@ mod tests {
 {"id":4,"result":{"stopReason":"end_turn"}}"#;
         let mut requests = Vec::new();
         let mut events = Vec::new();
-        Turn { cwd: "/project".into(), prompt: "edit".into(), session_id: None, model: None }
+        Turn { cwd: "/project".into(), prompt: "edit".into(), session_id: None, model: None, servers: vec![json!({"name":"docs","type":"http","url":"https://example.test","headers":[]})] }
             .run(&mut requests, replies.as_bytes(), |event| events.push(event)).unwrap();
         let requests: Vec<Value> = std::str::from_utf8(&requests).unwrap().lines()
             .map(|line| serde_json::from_str(line).unwrap()).collect();
         assert_eq!(requests[1]["params"]["cwd"], "/project");
+        assert_eq!(requests[1]["params"]["mcpServers"][0]["name"],"docs");
         assert_eq!(requests[2]["params"]["modeId"], "auto-accept");
         assert_eq!(requests[3]["params"]["prompt"][0]["text"], "edit");
         assert_eq!(requests[4]["result"]["outcome"]["optionId"], "deny");

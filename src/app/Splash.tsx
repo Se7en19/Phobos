@@ -1,3 +1,4 @@
+import { t } from "@/state/i18n";
 import { useEffect } from "react";
 import { SplashMark } from "../ui/Mark";
 
@@ -16,7 +17,7 @@ export function Splash({ onDone }: { onDone: () => void }) {
     <div className="splash-root">
       <header className="splash-top">
         <button type="button" className="btn btn-secondary" onClick={onDone}>
-          <span>Skip</span>
+          <span>{t("Skip")}</span>
           <kbd className="keycap">Esc</kbd>
         </button>
       </header>
@@ -24,7 +25,7 @@ export function Splash({ onDone }: { onDone: () => void }) {
         <SplashMark />
         <div className="anim-word">
           <h1 style={{ margin: "0 0 4px", fontSize: 28, fontWeight: 600, lineHeight: "36px", letterSpacing: "-0.02em" }}>Phobos</h1>
-          <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>Multi-provider agent orchestrator</p>
+          <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>{t("Multi-provider agent orchestrator")}</p>
         </div>
       </main>
       <div />

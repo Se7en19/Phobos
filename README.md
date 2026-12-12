@@ -13,7 +13,7 @@ La aplicación ejecuta los programas de línea de comandos que tengas instalados
 - Pegar imágenes y textos largos en el chat.
 - Crear tareas de planificación o revisión en un tablero.
 - Compartir reglas y seleccionar instrucciones de proyecto para un turno.
-- Configurar servidores MCP compatibles para Codex y Claude Code. Los hooks y plugins compartidos de esta versión son para Claude Code.
+- Compartir servidores MCP y skills. Los hooks y plugins nativos de Claude Code siguen funcionando en Claude.
 
 ## Requisitos
 
@@ -45,6 +45,20 @@ sh scripts/install-desktop.sh
 Abre una carpeta y entra en **Settings → Agent configuration** para editar reglas, skills, servidores MCP, hooks y plugins. La configuración compartida se guarda en `.phobos/` dentro del proyecto. Revisa y aprueba sus contenidos mediante **Trust project** antes de usarlos; los cambios posteriores requieren una nueva revisión.
 
 Las reglas aprobadas se envían con cada turno. Una skill compartida se selecciona desde el chat y sus instrucciones se incluyen en ese turno. Los servidores MCP compartidos aceptan endpoints HTTPS sin credenciales ni encabezados en el archivo de configuración.
+
+En **Settings → Rules** también puedes importar tu `~/.claude/CLAUDE.md` como borrador y guardar una copia editable como reglas personales de Phobos. Se envían en cada turno a todos los proveedores, independientemente del proyecto; las reglas de proyecto aprobadas se añaden por separado. La copia se guarda en las preferencias locales de la aplicación y no se sincroniza automáticamente con Claude.
+
+En **Settings → MCP servers** puedes guardar servidores personales. Los servidores de un proyecto aprobado sustituyen a los personales del mismo nombre sin heredar su autenticación. Phobos admite HTTPS sin parámetros, fragmentos ni credenciales en la URL. Solo los servidores personales pueden indicar `env_headers`, por ejemplo `{"x-api-key":"MY_API_KEY"}`. Revisa el destino antes de guardar. Las claves literales no se importan. Las variables deben estar disponibles en el entorno de Phobos.
+
+Claude Code y Codex reciben los servidores al iniciar el turno. OpenCode recibe la configuración por `OPENCODE_CONFIG_CONTENT`, sin garantía de conexión. Command Code los recibe en modo edición por ACP si anuncia soporte HTTP. El resto de modos de Command Code no los recibe.
+
+En **Settings → Skills** puedes importar un `SKILL.md` personal, activar o desactivar las copias y seleccionarlas en el chat con cualquier proveedor. Phobos copia la carpeta y sus archivos auxiliares a los datos de la aplicación. Revisa los scripts antes de usarlos. Se admiten instrucciones personales de hasta 64 KiB y carpetas de hasta 64 MiB con 4096 entradas. Se rechazan enlaces internos y se conservan las copias existentes. Los permisos del agente pueden limitar la lectura de archivos externos al proyecto.
+
+Para importar en lote, ejecuta `python3 scripts/import-claude-skills.py` con Python 3.11 o posterior para revisar los totales. Añade `--apply` para copiar skills de Claude y de sus plugins personales habilitados. El script verifica cada archivo por SHA-256, respeta las desactivaciones iniciales de Claude y distingue las skills de plugins con el formato `plugin--skill`. Reinicia Phobos para actualizar el catálogo. Las funciones de un plugin que dependan de su entorno original pueden requerir Claude.
+
+Si existe una copia local `claude-import.json` en los datos de Phobos, al iniciar se usan sus campos `rules` y `servers` una sola vez para completar preferencias ausentes. No se cambia la configuración original de Claude.
+
+Escribe **`/doctor`** sin adjuntos para abrir el diagnóstico interactivo de Claude Code en una terminal independiente. Se inicia desde tu carpeta personal y usa la instalación y la sesión de Claude, independientemente del modelo seleccionado. Revisa allí cualquier reparación propuesta. No diagnostica los demás proveedores.
 
 ## Datos y permisos
 

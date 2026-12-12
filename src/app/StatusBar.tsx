@@ -1,3 +1,4 @@
+import { t } from "@/state/i18n";
 import { useEffect, useState } from "react";
 import { ArrowUp, CircleX, Terminal, TriangleAlert } from "lucide-react";
 import { gitBranch, type GitBranch } from "../ipc";
@@ -32,24 +33,24 @@ export function StatusBar({ path, locked, terminal, toggleTerminal, active, conn
   const errors = entries.filter((entry) => entry.level === "error").length;
   const warnings = entries.filter((entry) => entry.level === "warn").length;
   const ahead = branch?.ahead;
-  const distance = ahead == null ? "Tracking branch unavailable" : `${ahead} ${ahead === 1 ? "commit" : "commits"} ahead of upstream`;
+  const distance = ahead == null ? t("Tracking branch unavailable") : ahead === 1 ? t("{0} commit ahead of upstream", ahead) : t("{0} commits ahead of upstream", ahead);
   return (
-    <footer className="statusbar" aria-label="Workspace status">
+    <footer className="statusbar" aria-label={t("Workspace status")}>
       <div>
-        <button type="button" title="Toggle integrated terminal" aria-label="Toggle integrated terminal" aria-pressed={terminal}
+        <button type="button" title={t("Toggle integrated terminal")} aria-label={t("Toggle integrated terminal")} aria-pressed={terminal}
           disabled={!path} onClick={toggleTerminal}><Terminal size={15} /></button>
-        {path ? <BranchMenu path={path} branch={branch?.name ?? null} disabled={locked} changed={refresh} /> : <span>No project</span>}
-        {path && <button type="button" className="status-sync" title={`${distance} · Refresh Git`} aria-label={`${distance} · Refresh Git`} onClick={refresh}>
+        {path ? <BranchMenu path={path} branch={branch?.name ?? null} disabled={locked} changed={refresh} /> : <span>{t("No project")}</span>}
+        {path && <button type="button" className="status-sync" title={t("{0} · Refresh Git", distance)} aria-label={t("{0} · Refresh Git", distance)} onClick={refresh}>
           {ahead != null && <span data-ahead={ahead > 0}><ArrowUp size={13} />{ahead}</span>}
           <Icon name="refresh-cw" size={13} />
         </button>}
-        <button type="button" className="status-logs" title="Open Phobos logs" aria-label={`Phobos logs · ${errors} errors · ${warnings} warnings`} onClick={openLogs}>
+        <button type="button" className="status-logs" title={t("Open Phobos logs")} aria-label={t("Phobos logs · {0} errors · {1} warnings", errors, warnings)} onClick={openLogs}>
           <CircleX size={13} />{errors}<TriangleAlert size={13} />{warnings}
         </button>
       </div>
       <div>
-        <button type="button" onClick={openAgents}><Icon name="bot" size={15} />{active} active {active === 1 ? "agent" : "agents"}</button>
-        <button type="button" onClick={openConnections}><span className="status-signal" data-connected={connected > 0} />{connected} {connected === 1 ? "provider" : "providers"} connected</button>
+        <button type="button" onClick={openAgents}><Icon name="bot" size={15} />{active === 1 ? t("{0} active agent", active) : t("{0} active agents", active)}</button>
+        <button type="button" onClick={openConnections}><span className="status-signal" data-connected={connected > 0} />{connected === 1 ? t("{0} provider connected", connected) : t("{0} providers connected", connected)}</button>
       </div>
     </footer>
   );

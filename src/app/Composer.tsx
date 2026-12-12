@@ -1,3 +1,4 @@
+import { t } from "@/state/i18n";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Icon } from "../ui/Icon";
@@ -66,9 +67,9 @@ export function Composer({ project, recent, user, providers, agent, access, setA
   const streaming = !!agent.chat.turnId;
   const publishing = publishingGit(agent.chat);
   const git = !files.length && !pasted.length && gitPublishRequest(text);
-  const usage = !files.length && !pasted.length && text.trim() === "/usage";
+  const localCommand = !files.length && !pasted.length && ["/usage", "/doctor"].includes(text.trim());
   const canSee = provider !== "command";
-  const canSend = (ready || !!git || usage) && !(streaming && git) && text.trim().length > 0 && (canSee || !pasted.length);
+  const canSend = (ready || !!git || localCommand) && !(streaming && git) && text.trim().length > 0 && (canSee || !pasted.length);
   const before = text.slice(0, cursor);
   const slash = before.match(/^\/(\S*)$/);
   const mention = before.match(/(?:^|\s)@([^\s@]*)$/);
@@ -84,21 +85,22 @@ export function Composer({ project, recent, user, providers, agent, access, setA
   }, [kind, query, project.path]);
   useEffect(() => { setActiveOption(0); }, [kind, query]);
   const commands = [
-    { label: "/usage", detail: "Usage limits", action: "/usage" },
-    { label: "/commit", detail: "Commit changes locally", action: "/commit" },
-    { label: "/push", detail: "Publish existing commits", action: "/push" },
-    { label: "/commit-push", detail: "Commit and publish changes", action: "/commit-push" },
-    ...["Overview", "Appearance", "Connections", "Models & defaults", "Usage & limits", "Skills", "Plugins", "MCP servers", "Hooks", "Rules", "Project settings"].map((page) => ({ label: page, detail: "Settings", action: `settings:${page}` })),
-    ...agent.skills.map((name) => ({ label: `/${name}`, detail: agent.trust === "yes" ? "Project skill" : "Trust project to use", action: `skill:${name}` })),
+    { label: "/doctor", detail: t("Check Claude Code installation and user settings"), action: "/doctor" },
+    { label: "/usage", detail: t("Usage limits"), action: "/usage" },
+    { label: "/commit", detail: t("Commit changes locally"), action: "/commit" },
+    { label: "/push", detail: t("Publish existing commits"), action: "/push" },
+    { label: "/commit-push", detail: t("Commit and publish changes"), action: "/commit-push" },
+    ...["Overview", "Appearance", "Connections", "Models & defaults", "Usage & limits", "Skills", "Plugins", "MCP servers", "Hooks", "Rules", "Project settings"].map((page) => ({ label: t(page), detail: t("Settings"), action: `settings:${page}` })),
+    ...agent.skills.map((name) => ({ label: `/${name.replace(/^personal:/, "")}`, detail: name.startsWith("personal:") ? t("Personal skill") : agent.trust === "yes" ? t("Project skill") : t("Trust project to use"), action: `skill:${name}` })),
   ].filter((item) => `${item.label} ${item.detail}`.toLowerCase().includes(query.toLowerCase()));
-  const options = kind === "slash" ? commands : search.map((entry) => ({ label: entry.path, detail: entry.directory ? "Folder" : "File", action: entry.path }));
+  const options = kind === "slash" ? commands : search.map((entry) => ({ label: entry.path, detail: entry.directory ? t("Folder") : t("File"), action: entry.path }));
 
   function chooseOption(index: number) {
     const item = options[index];
     if (!item || !trigger) return;
     if (trigger.kind === "slash" && item.action.startsWith("settings:")) { setDismissed(true); openSettings(item.action.slice(9)); return; }
     if (trigger.kind === "slash" && item.action.startsWith("skill:")) {
-      if (agent.trust !== "yes") { setDismissed(true); setAskTrust(true); return; }
+      if (agent.trust !== "yes" && !item.action.startsWith("skill:personal:")) { setDismissed(true); setAskTrust(true); return; }
       setSkill(item.action.slice(6));
     }
     const replacement = trigger.kind === "mention" ? `@${/\s/.test(item.action) ? `"${item.action}"` : item.action} ` : item.action.startsWith("/") ? item.action : "";
@@ -110,18 +112,18 @@ export function Composer({ project, recent, user, providers, agent, access, setA
     requestAnimationFrame(() => { area.current?.focus(); area.current?.setSelectionRange(nextCursor, nextCursor); });
   }
   // Solo se avisa cuando algo falla; con el proveedor listo no hay texto.
-  const status = publishing ? "Running Git…"
-    : streaming ? "Streaming response…"
-    : git || usage ? ""
-    : providers === null ? "Checking providers…"
-    : info?.binary && !info.chat_supported ? "Chat requires OpenCode 2.5.1 or a newer 2.x release"
-    : !canSee && pasted.length ? "Choose a model that can read images or remove the images."
+  const status = publishing ? t("Running Git…")
+    : streaming ? t("Streaming response…")
+    : git || localCommand ? ""
+    : providers === null ? t("Checking providers…")
+    : info?.binary && !info.chat_supported ? t("Chat requires OpenCode 2.5.1 or a newer 2.x release")
+    : !canSee && pasted.length ? t("Choose a model that can read images or remove the images.")
     : ready ? ""
-    : `${providerNames[provider]} is not available`;
+    : t("{0} is not available", providerNames[provider]);
 
   // Adjuntar = referenciar la ruta (relativa al proyecto si cae dentro) en el mensaje; no se copia nada.
   async function attach() {
-    const picked = await openDialog({ multiple: true, title: "Reference files", defaultPath: project.path });
+    const picked = await openDialog({ multiple: true, title: t("Reference files"), defaultPath: project.path });
     const added = Array.isArray(picked) ? picked : picked ? [picked] : [];
     if (added.length) setFiles((current) => [...new Set([...current, ...added])]);
     area.current?.focus();
@@ -136,18 +138,18 @@ export function Composer({ project, recent, user, providers, agent, access, setA
       if (lines < 5 && content.length < 1000) return;
       e.preventDefault();
       const input = e.currentTarget as HTMLTextAreaElement;
-      const marker = `[Pasted text #${++pasteNumber.current} +${lines} lines]`;
+      const marker = `[#${++pasteNumber.current} +${lines}]`;
       const start = input.selectionStart, end = input.selectionEnd;
       const next = text.slice(0, start) + marker + text.slice(end);
-      if (!preservesPastedMarkers(text, next, pastedText)) return toast("Select the whole pasted text marker to replace it", "error");
+      if (!preservesPastedMarkers(text, next, pastedText)) return toast(t("Select the whole pasted text marker to replace it"), "error");
       setPastedText((current) => ({ ...current, [marker]: content }));
       setText(next);
       requestAnimationFrame(() => { input.focus(); input.setSelectionRange(start + marker.length, start + marker.length); });
       return;
     }
     e.preventDefault();
-    if (!canSee) return toast(`${providerNames[provider]} cannot read images. Pick another model`, "error");
-    if (pasted.length + images.length > 6) return toast("Attach at most 6 images per message", "error");
+    if (!canSee) return toast(t("{0} cannot read images. Pick another model", providerNames[provider]), "error");
+    if (pasted.length + images.length > 6) return toast(t("Attach at most 6 images per message"), "error");
     for (const file of images) {
       try { const path = await saveImage(file); setPasted((c) => [...c, { path, url: URL.createObjectURL(file) }]); }
       catch (err) { toast(String(err), "error"); }
@@ -159,56 +161,56 @@ export function Composer({ project, recent, user, providers, agent, access, setA
     if (!canSend) return;
     const expanded = expandPastedText(text, pastedText).trim();
     const refs = files.map((f) => rel(project, f)).map((r) => (/\s/.test(r) ? `"${r}"` : r)).map((r) => (claude ? `@${r}` : r)).join(" ");
-    agent.send({ provider, prompt: refs ? `${refs}\n\n${expanded}` : expanded, model: auto ? undefined : model.trim() || undefined, modelBeforeAuto: auto ? model : undefined, effort: auto ? undefined : effort, shown: { text: text.trim(), files, pasted: pastedText }, images: canSee && pasted.length ? pasted.map((x) => x.path) : undefined, planPath: handoff ? planPath.trim() || undefined : undefined, skill: agent.trust === "yes" && agent.skills.includes(skill) ? skill : undefined },
+    agent.send({ provider, prompt: refs ? `${refs}\n\n${expanded}` : expanded, model: auto ? undefined : model.trim() || undefined, modelBeforeAuto: auto ? model : undefined, effort: auto ? undefined : effort, shown: { text: text.trim(), files, pasted: pastedText }, images: canSee && pasted.length ? pasted.map((x) => x.path) : undefined, planPath: handoff ? planPath.trim() || undefined : undefined, skill: (agent.trust === "yes" || skill.startsWith("personal:")) && agent.skills.includes(skill) ? skill : undefined },
       access[provider]);
     setPreview(undefined); pasted.forEach((x) => URL.revokeObjectURL(x.url)); setPasted([]);
     setText(""); setPastedText({}); setFiles([]); setPlanPath(""); setSkill("");
   }
 
   return (
-    <section aria-label="Task composer" className="composer-wrap">
+    <section aria-label={t("Task composer")} className="composer-wrap">
       {(claude || agent.hasSharedConfig) && agent.trust !== "yes" && (
         <div className="chat-col banner" role="status" style={{ marginBottom: 12 }}>
           <div style={{ fontSize: 13 }}>
-            <div style={{ fontWeight: 500 }}>{agent.trust === "changed" ? "Project settings changed since you trusted them" : "Review project settings"}</div>
-            <div style={{ fontSize: 12, marginTop: 2, color: "var(--text-secondary)" }}>Review the project configuration before enabling it.</div>
+            <div style={{ fontWeight: 500 }}>{agent.trust === "changed" ? t("Project settings changed since you trusted them") : t("Review project settings")}</div>
+            <div style={{ fontSize: 12, marginTop: 2, color: "var(--text-secondary)" }}>{t("Review the project configuration before enabling it.")}</div>
           </div>
-          <button type="button" className="btn btn-secondary" style={{ height: 28, padding: "0 10px", flexShrink: 0 }} onClick={() => setAskTrust(true)}>Trust project</button>
+          <button type="button" className="btn btn-secondary" style={{ height: 28, padding: "0 10px", flexShrink: 0 }} onClick={() => setAskTrust(true)}>{t("Trust project")}</button>
         </div>
       )}
       {askTrust && <TrustDialog path={project.path} onTrust={agent.onTrust} onClose={() => setAskTrust(false)} />}
-      {preview && <Viewer kind="image" title="Pasted image" onClose={() => setPreview(undefined)}><img className="viewer-img" src={preview} alt="Pasted image" /></Viewer>}
+      {preview && <Viewer kind="image" title={t("Pasted image")} onClose={() => setPreview(undefined)}><img className="viewer-img" src={preview} alt={t("Pasted image")} /></Viewer>}
       <div className="chat-col"><FollowUps chat={agent.chat} remove={agent.removeFollowUp} resume={agent.resumeFollowUps} /></div>
       <div className="chat-col tray">
-        {trigger && <div className="composer-suggestions" role="listbox" id="composer-suggestions" aria-label={kind === "slash" ? "Slash commands" : "Project files"}>
-          <div className="composer-suggestions-title">{kind === "slash" ? "Slash commands" : "Project files and folders"}</div>
-          {options.length ? options.map((item, index) => <button type="button" role="option" id={`composer-option-${index}`} aria-selected={index === Math.min(activeOption, options.length - 1)} key={`${item.detail}:${item.action}`} onMouseDown={(e) => e.preventDefault()} onClick={() => chooseOption(index)}><span>{item.label}</span><small>{item.detail}</small></button>) : <div className="composer-suggestions-empty">{searchError || (kind === "mention" ? "No matching files or folders" : "No matching commands")}</div>}
+        {trigger && <div className="composer-suggestions" role="listbox" id="composer-suggestions" aria-label={kind === "slash" ? t("Slash commands") : t("Project files")}>
+          <div className="composer-suggestions-title">{kind === "slash" ? t("Slash commands") : t("Project files and folders")}</div>
+          {options.length ? options.map((item, index) => <button type="button" role="option" id={`composer-option-${index}`} aria-selected={index === Math.min(activeOption, options.length - 1)} key={`${item.detail}:${item.action}`} onMouseDown={(e) => e.preventDefault()} onClick={() => chooseOption(index)}><span>{item.label}</span><small>{item.detail}</small></button>) : <div className="composer-suggestions-empty">{searchError || (kind === "mention" ? t("No matching files or folders") : t("No matching commands"))}</div>}
         </div>}
         {(files.length > 0 || pasted.length > 0) && (
-          <ul className="tray-files" aria-label="Attachments">
+          <ul className="tray-files" aria-label={t("Attachments")}>
             {pasted.map((x, i) => (
-              <li key={x.path} className="tray-file" title="Pasted image">
-                <button type="button" className="tray-image-open" aria-label={`Preview image ${i + 1}`} onClick={() => setPreview(x.url)}><img src={x.url} alt="" /><span>Image {i + 1}</span></button>
-                <button type="button" aria-label={`Remove image ${i + 1}`} onClick={() => dropImage(x.path)}><Icon name="x" size={12} /></button>
+              <li key={x.path} className="tray-file" title={t("Pasted image")}>
+                <button type="button" className="tray-image-open" aria-label={t("Preview image {0}", i + 1)} onClick={() => setPreview(x.url)}><img src={x.url} alt="" /><span>{t("Image {0}", i + 1)}</span></button>
+                <button type="button" aria-label={t("Remove image {0}", i + 1)} onClick={() => dropImage(x.path)}><Icon name="x" size={12} /></button>
               </li>
             ))}
             {files.map((f) => (
               <li key={f} className="tray-file" title={rel(project, f)}>
                 <Icon name={/\.pdf$/i.test(f) ? "file-text" : "file-code"} size={14} />
                 <span>{baseName(f)}</span>
-                <button type="button" aria-label={`Remove ${baseName(f)}`} onClick={() => setFiles((c) => c.filter((x) => x !== f))}><Icon name="x" size={12} /></button>
+                <button type="button" aria-label={t("Remove {0}", baseName(f))} onClick={() => setFiles((c) => c.filter((x) => x !== f))}><Icon name="x" size={12} /></button>
               </li>
             ))}
           </ul>
         )}
         {handoff && (
           <div className="tray-handoff">
-            <span>Recent messages will be sent to {providerNames[provider]}.</span>
-            <input className="btn btn-secondary" type="text" aria-label="Optional project plan path" placeholder="docs/plans/… (optional)" value={planPath} maxLength={1024} onChange={(e) => setPlanPath(e.target.value)} />
+            <span>{t("Recent messages will be sent to {0}.", providerNames[provider])}</span>
+            <input className="btn btn-secondary" type="text" aria-label={t("Optional project plan path")} placeholder={t("docs/plans/… (optional)")} value={planPath} maxLength={1024} onChange={(e) => setPlanPath(e.target.value)} />
           </div>
         )}
         <AIComposer
-          onAttach={attach} canSend={canSend} onSubmit={submit} queue={streaming && !usage}
+          onAttach={attach} canSend={canSend} onSubmit={submit} queue={streaming && !localCommand}
           onStop={streaming ? agent.stop : undefined} publishing={publishing}
           onDictate={(value) => { setText((draft) => draft ? `${draft} ${value}` : value); area.current?.focus(); }}
           mode={{ provider, access: access[provider], trusted, busy: streaming, review: () => setAskTrust(true), change: (value) => setAccess(provider, value) }}
@@ -220,7 +222,7 @@ export function Composer({ project, recent, user, providers, agent, access, setA
             "aria-activedescendant": trigger && options.length ? `composer-option-${Math.min(activeOption, options.length - 1)}` : undefined,
             onSelect: (e) => setCursor(e.currentTarget.selectionStart),
             onChange: (e) => {
-              if (!preservesPastedMarkers(text, e.target.value, pastedText)) return toast("Select the whole pasted text marker to remove it", "error");
+              if (!preservesPastedMarkers(text, e.target.value, pastedText)) return toast(t("Select the whole pasted text marker to remove it"), "error");
               setText(e.target.value); setCursor(e.target.selectionStart); setDismissed(false);
             },
             onPaste,
@@ -230,7 +232,7 @@ export function Composer({ project, recent, user, providers, agent, access, setA
                 setAccess(provider, nextMode(provider, trusted, access[provider]));
               }
               else if (trigger && e.key === "Escape") { e.preventDefault(); setDismissed(true); }
-              else if ((usage || (git && options[activeOption]?.action === text)) && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); }
+              else if ((localCommand || (git && options[activeOption]?.action === text)) && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); }
               else if (trigger && options.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); setActiveOption((current) => (current + (e.key === "ArrowDown" ? 1 : -1) + options.length) % options.length); }
               else if (trigger && options.length && (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) && !e.nativeEvent.isComposing) { e.preventDefault(); chooseOption(Math.min(activeOption, options.length - 1)); }
               else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); }
@@ -240,10 +242,10 @@ export function Composer({ project, recent, user, providers, agent, access, setA
         />
         <div className="tray-bar">
           <div className="tray-where">
-            <Popover id="workspace-pop" label={`Workspace ${project.name}`} trigger={<><Icon name="folder" size={14} /><span>{project.name}</span><Icon name="chevron-down" size={14} /></>}>
+            <Popover id="workspace-pop" label={t("Workspace {0}", project.name)} trigger={<><Icon name="folder" size={14} /><span>{project.name}</span><Icon name="chevron-down" size={14} /></>}>
               {(close) => (
                 <>
-                  <div className="picker-list" role="listbox" aria-label="Projects">
+                  <div className="picker-list" role="listbox" aria-label={t("Projects")}>
                     {[project, ...recent.filter((r) => r.path !== project.path)].map((p) => (
                       <button key={p.path} type="button" role="option" aria-selected={p.path === project.path} className="picker-row project-row" onClick={() => { close(); if (p.path !== project.path) openProject(p); }}>
                         <span><span>{p.name}</span><span className="font-mono">{tildePath(p.path, user)}</span></span>
@@ -251,14 +253,14 @@ export function Composer({ project, recent, user, providers, agent, access, setA
                       </button>
                     ))}
                   </div>
-                  <div className="picker-foot"><button type="button" className="btn btn-secondary" style={{ height: 28, padding: "0 10px" }} onClick={() => { close(); pickFolder(); }}>Open another folder…</button></div>
+                  <div className="picker-foot"><button type="button" className="btn btn-secondary" style={{ height: 28, padding: "0 10px" }} onClick={() => { close(); pickFolder(); }}>{t("Open another folder…")}</button></div>
                 </>
               )}
             </Popover>
-            {agent.trust === "yes" && agent.skills.length > 0 && (
-              <select aria-label="Skill for this turn" className="tray-chip" value={agent.skills.includes(skill) ? skill : ""} disabled={streaming} onChange={(e) => setSkill(e.target.value)}>
-                <option value="">No skill</option>
-                {agent.skills.map((name) => <option key={name} value={name}>{name}</option>)}
+            {agent.skills.some((name) => agent.trust === "yes" || name.startsWith("personal:")) && (
+              <select aria-label={t("Skill for this turn")} className="tray-chip" value={agent.skills.includes(skill) ? skill : ""} disabled={streaming} onChange={(e) => setSkill(e.target.value)}>
+                <option value="">{t("No skill")}</option>
+                {agent.skills.filter((name) => agent.trust === "yes" || name.startsWith("personal:")).map((name) => <option key={name} value={name}>{name.startsWith("personal:") ? t("{0} (personal)", name.slice(9)) : t("{0} (project)", name)}</option>)}
               </select>
             )}
           </div>

@@ -1,10 +1,12 @@
+import { t, translateError } from "@/state/i18n";
 import { clock } from "../state/format";
 import { log, useLog } from "../state/log";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
-import { exportRules, graphStatus, openRules, providerColor, providerNames, readClaudeHooks, readClaudeMcp, readClaudePlugins, readClaudeRules, readSkill, refreshGraph, sharedHooksPath, sharedMcpPath, sharedPluginsPath, sharedRulesPath, sharedSkillsPath, type DiskDocument, type GraphStatus, type ProviderId } from "../ipc";
+import { exportRules, graphStatus, importPersonalSkill, setPersonalSkill, openRules, providerColor, providerNames, readClaudeHooks, readClaudeMcp, readClaudePlugins, readClaudeRules, readSkill, refreshGraph, sharedHooksPath, sharedMcpPath, sharedPluginsPath, sharedRulesPath, sharedSkillsPath, validatePersonalMcp, type DiskDocument, type GraphStatus, type ProviderId } from "../ipc";
 import { graphAfterTurn, setGraphAfterTurn } from "../state/projects";
+import { loadPrefs, updatePrefs, usePrefs } from "../state/prefs";
 import { Icon } from "../ui/Icon";
 
 // Maquetación copiada de Stitch (settings_6 a settings_12). Los datos salen de los archivos .phobos/ del proyecto.
@@ -42,7 +44,7 @@ export function Section({ title, description, actions, wide, children }: { title
   );
 }
 
-export const NoProject = ({ what }: { what: string }) => <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>Open a project to manage its {what}.</p>;
+export const NoProject = ({ what }: { what: string }) => <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>{t("Open a project to manage these settings.")}</p>;
 const ErrorBanner = ({ error }: { error: string }) => error ? <p className="banner banner-error" role="alert" style={{ margin: 0 }}>{error}</p> : null;
 
 function Preview({ label, aside, children }: { label: string; aside: ReactNode; children: ReactNode }) {
@@ -79,18 +81,21 @@ export function parseSharedJson(text: string | undefined): unknown {
 
 export function SharedRules({ project, exists, content, edit }: { project: string | undefined; exists: boolean; content?: string; edit: (imported?: string) => Promise<void> }) {
   const { busy, error, run } = useAction();
+  const prefs = usePrefs();
+  const [personal, setPersonal] = useState(prefs.personalRules ?? "");
+  const [saved, setSaved] = useState(false);
   const [preview, setPreview] = useState<DiskDocument | null>(null);
   const [written, setWritten] = useState<string[]>([]);
 
   async function importClaude() {
     const text = await readClaudeRules();
-    if (!text.trim()) throw new Error("Your personal CLAUDE.md is empty.");
+    if (!text.trim()) throw new Error(t("Your personal CLAUDE.md is empty."));
     await edit(text);
   }
   async function reviewExport() {
     if (!project) return;
     const doc = await openRules(project);
-    if (!doc.text.trim()) throw new Error("Save some shared rules before exporting.");
+    if (!doc.text.trim()) throw new Error(t("Save some shared rules before exporting."));
     setPreview(doc);
     setWritten([]);
   }
@@ -101,47 +106,63 @@ export function SharedRules({ project, exists, content, edit }: { project: strin
   }
 
   return (
-    <Section title="Rules" description="Shared project instructions sent to every provider after you review them.">
+    <Section title={t("Rules")} description={t("Shared project instructions sent to every provider after you review them.")}>
+      <section className="card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
+        <strong>{t("Personal rules")}</strong>
+        <p style={{ margin: 0, ...secondary }}>{t("Saved in Phobos and sent to every provider for every project. Project rules are added separately after trust review.")}</p>
+        <textarea aria-label={t("Personal rules")} className="input" style={{ height: "auto" }} rows={10} value={personal} onChange={(event) => { setPersonal(event.target.value); setSaved(false); }} />
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => run(async () => { setPersonal(await readClaudeRules()); setSaved(false); })}>{t("Import personal CLAUDE.md")}</button>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => run(async () => {
+            if (new TextEncoder().encode(personal).length > 32768 || personal.includes("\0")) throw new Error(t("Personal rules must be valid text up to 32 KiB."));
+            updatePrefs({ personalRules: personal });
+            if (loadPrefs().personalRules !== personal) throw new Error(t("Could not save personal rules locally."));
+            setSaved(true);
+          })}>{t("Save personal rules")}</button>
+          {saved && <span role="status">{t("Saved")}</span>}
+        </div>
+        <ErrorBanner error={error} />
+      </section>
       {project ? (
         <>
           <section className="card" style={{ overflow: "hidden" }}>
             <div style={{ padding: "10px 14px", borderBottom: "1px solid var(--border)", display: "flex", justifyContent: "space-between", gap: 8 }}>
               <span className="font-mono" style={{ ...mono, color: "var(--text-primary)" }}>{sharedRulesPath}</span>
-              <span style={secondary}>{exists ? "Saved · edits need a new trust review" : "Not created"}</span>
+              <span style={secondary}>{exists ? t("Saved · edits need a new trust review") : t("Not created")}</span>
             </div>
-            <Code>{content?.trim() || "No shared rules yet. Create them, or import your personal CLAUDE.md as a draft."}</Code>
+            <Code>{content?.trim() || t("No shared rules yet. Create them, or import your personal CLAUDE.md as a draft.")}</Code>
           </section>
           {preview && (
             <section className="card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
-              <div style={{ fontSize: 13, fontWeight: 500 }}>Export for the native CLIs</div>
-              <p style={{ margin: 0, ...secondary }}>Writes a copy of the saved rules to the project root. Existing files are preserved.</p>
+              <div style={{ fontSize: 13, fontWeight: 500 }}>{t("Export for the native CLIs")}</div>
+              <p style={{ margin: 0, ...secondary }}>{t("Writes a copy of the saved rules to the project root. Existing files are preserved.")}</p>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                 {(["AGENTS.md", "CLAUDE.md"] as const).map((file) => (
-                  <button key={file} type="button" className="btn btn-secondary" disabled={busy || written.includes(file)} onClick={() => run(() => writeExport(file))}>Create {file}</button>
+                  <button key={file} type="button" className="btn btn-secondary" disabled={busy || written.includes(file)} onClick={() => run(() => writeExport(file))}>{t("Create {0}", file)}</button>
                 ))}
-                <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setPreview(null)}>Close</button>
+                <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setPreview(null)}>{t("Close")}</button>
               </div>
-              {written.length > 0 && <p role="status" style={{ margin: 0, fontSize: 13 }}>Created {written.join(" and ")} in the project root.</p>}
+              {written.length > 0 && <p role="status" style={{ margin: 0, fontSize: 13 }}>{t("Created in the project root: {0}", written.join(", "))}</p>}
             </section>
           )}
           <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <span style={muted}>Provider mapping preview</span>
+            <span style={muted}>{t("Provider mapping preview")}</span>
             <div className="card" style={{ overflow: "hidden" }}>
               {allProviders.map((id, i) => (
                 <div key={id} style={{ padding: "12px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, borderTop: i ? "1px solid var(--border)" : 0 }}>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13 }}><span className="dot-6" style={{ background: providerColor(id) }} />{providerNames[id]}</span>
-                  <span className="font-mono" style={secondary}>Prepended to each turn</span>
+                  <span className="font-mono" style={secondary}>{t("Prepended to each turn")}</span>
                 </div>
               ))}
             </div>
           </section>
           <ErrorBanner error={error} />
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", paddingTop: 16, borderTop: "1px solid var(--border)" }}>
-            <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>Edits open in the Editor and apply after a new trust review.</span>
+            <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>{t("Edits open in the Editor and apply after a new trust review.")}</span>
             <div style={{ display: "flex", gap: 8 }}>
-              <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => run(importClaude)}>Import CLAUDE.md</button>
-              {exists && <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => run(reviewExport)}>Export…</button>}
-              <button type="button" className="btn btn-primary" disabled={busy} onClick={() => run(() => edit())}>{exists ? "Edit rules" : "Create rules"}</button>
+              <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => run(importClaude)}>{t("Import CLAUDE.md")}</button>
+              {exists && <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => run(reviewExport)}>{t("Export…")}</button>}
+              <button type="button" className="btn btn-primary" disabled={busy} onClick={() => run(() => edit())}>{exists ? t("Edit rules") : t("Create rules")}</button>
             </div>
           </div>
         </>
@@ -158,64 +179,81 @@ function NameDialog({ onSubmit, onClose }: { onSubmit: (name: string) => void; o
     <dialog ref={ref} className="dialog" aria-labelledby="dlg-skill" onClose={onClose}>
       <form method="dialog" onSubmit={() => onSubmit(name.trim())}>
         <div className="dialog-head">
-          <span id="dlg-skill" style={{ fontSize: 14, fontWeight: 600 }}>Create skill</span>
-          <button type="button" aria-label="Close" className="btn btn-ghost btn-icon" onClick={() => ref.current?.close()}><Icon name="x" /></button>
+          <span id="dlg-skill" style={{ fontSize: 14, fontWeight: 600 }}>{t("Create skill")}</span>
+          <button type="button" aria-label={t("Close")} className="btn btn-ghost btn-icon" onClick={() => ref.current?.close()}><Icon name="x" /></button>
         </div>
         <div className="dialog-body" style={{ display: "grid", gap: 8 }}>
-          <label htmlFor="skill-name" style={{ fontSize: 13, fontWeight: 500 }}>Skill folder name</label>
+          <label htmlFor="skill-name" style={{ fontSize: 13, fontWeight: 500 }}>{t("Skill folder name")}</label>
           <input id="skill-name" className="input" type="text" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="review-plan" maxLength={64} pattern="[a-z0-9]+(-[a-z0-9]+)*" required />
-          <span style={secondary}>Lowercase letters, digits and hyphens. Opens {sharedSkillsPath}/{name || "name"}/SKILL.md as a draft.</span>
+          <span style={secondary}>{t("Use lowercase letters, digits and hyphens. Draft path: {0}", `${sharedSkillsPath}/${name || "…"}/SKILL.md`)}</span>
         </div>
         <div className="dialog-foot">
-          <button type="button" className="btn btn-secondary" onClick={() => ref.current?.close()}>Cancel</button>
-          <button type="submit" className="btn btn-primary" disabled={!name.trim()}>Open draft</button>
+          <button type="button" className="btn btn-secondary" onClick={() => ref.current?.close()}>{t("Cancel")}</button>
+          <button type="submit" className="btn btn-primary" disabled={!name.trim()}>{t("Open draft")}</button>
         </div>
       </form>
     </dialog>
   );
 }
 
-export function SharedSkills({ project, skills, edit }: { project: string | undefined; skills: { name: string; content: string }[]; edit: (name: string, imported?: string) => Promise<void> }) {
+export function SharedSkills({ project, skills, personalSkills, refreshPersonalSkills, edit }: { project: string | undefined; skills: { name: string; content: string }[]; personalSkills: [string, boolean][]; refreshPersonalSkills: () => Promise<void>; edit: (name: string, imported?: string) => Promise<void> }) {
   const { busy, error, run } = useAction();
   const [creating, setCreating] = useState(false);
   const [selected, setSelected] = useState(0);
   const skill = skills[Math.min(selected, skills.length - 1)];
 
   async function importSkill() {
-    const file = await pickFile({ title: "Import skill instructions", filters: [{ name: "Markdown", extensions: ["md"] }] });
+    const file = await pickFile({ title: t("Import skill instructions"), filters: [{ name: "Markdown", extensions: ["md"] }] });
     if (typeof file !== "string") return;
     const [name, text] = await readSkill(file);
-    if (!text.trim()) throw new Error("This SKILL.md is empty.");
+    if (!text.trim()) throw new Error(t("This SKILL.md is empty."));
     await edit(name, text);
   }
 
   return (
-    <Section wide title="Skills" description="Reusable SKILL.md instructions you can attach to a turn with any provider."
+    <Section wide title={t("Skills")} description={t("Reusable SKILL.md instructions you can attach to a turn with any provider.")}
       actions={project && <>
-        <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => run(importSkill)}>Import SKILL.md</button>
-        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => setCreating(true)}>Create skill</button>
+        <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => run(importSkill)}>{t("Import SKILL.md")}</button>
+        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => setCreating(true)}>{t("Create skill")}</button>
       </>}>
+      <section className="card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
+        <strong>{t("Personal skills")}</strong>
+        <p style={secondary}>{t("Import a SKILL.md from Claude or a plugin. Phobos copies its folder and supporting files for use in any project. Review the skill and its scripts before importing.")}</p>
+        <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => run(async () => {
+          const file = await pickFile({ title: t("Choose a personal SKILL.md"), filters: [{ name: "Markdown", extensions: ["md"] }] });
+          if (typeof file === "string") { await importPersonalSkill(file); await refreshPersonalSkills(); }
+        })}>{t("Import personal skill")}</button>
+        <details>
+          <summary>{t("Enabled: {0} · Imported: {1}", personalSkills.filter(([, active]) => active).length, personalSkills.length)}</summary>
+          {personalSkills.map(([name, active]) => <label className="skill-row" key={name}>
+            <input type="checkbox" checked={active} disabled={busy} onChange={() => run(async () => {
+              await setPersonalSkill(name, !active);
+              await refreshPersonalSkills();
+            })} />{name}
+          </label>)}
+        </details>
+      </section>
       {creating && <NameDialog onClose={() => setCreating(false)} onSubmit={(name) => void run(() => edit(name))} />}
       {!project ? <NoProject what="skills" /> : skills.length === 0 ? (
-        <EmptyList title="No shared skills yet" hint="Create one, or import a SKILL.md as an unsaved draft. Supporting files stay in the source folder." />
+        <EmptyList title={t("No shared skills yet")} hint={t("Create one, or import a SKILL.md as an unsaved draft. Supporting files stay in the source folder.")} />
       ) : (
         <div className="two-col">
-          <section className="card" style={{ overflow: "hidden" }} aria-label="Shared skills">
+          <section className="card" style={{ overflow: "hidden" }} aria-label={t("Shared skills")}>
             {skills.map((s, i) => (
               <div key={s.name} className={`skill-row${s === skill ? " is-selected" : ""}`} onClick={() => setSelected(i)}>
                 <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                     <span style={{ fontSize: 13, fontWeight: 500 }}>{s.name}</span>
-                    <span className="badge">Project</span>
-                    <span style={secondary}>All agents</span>
+                    <span className="badge">{t("Project")}</span>
+                    <span style={secondary}>{t("All agents")}</span>
                   </div>
                   <span className="font-mono" style={{ ...mono, color: "var(--text-muted)" }}>{sharedSkillsPath}/{s.name}/SKILL.md</span>
                 </div>
-                <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => run(() => edit(s.name))}>Edit</button>
+                <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => run(() => edit(s.name))}>{t("Edit")}</button>
               </div>
             ))}
           </section>
-          {skill && <Preview label="SKILL.md" aside="Read-only preview"><Code>{skill.content || "Empty draft."}</Code></Preview>}
+          {skill && <Preview label="SKILL.md" aside={t("Read-only preview")}><Code>{skill.content || t("Empty draft.")}</Code></Preview>}
         </div>
       )}
       <ErrorBanner error={error} />
@@ -227,7 +265,7 @@ type Kind = "mcp" | "hooks" | "plugins";
 const sharedJson: Record<Kind, { title: string; path: string; description: string; example: string; importLabel: string; add: string; edit: string; empty: string }> = {
   mcp: {
     title: "MCP servers", path: sharedMcpPath, add: "Add server", edit: "Edit servers", importLabel: "Import Claude MCP",
-    description: "Streamable HTTP servers shared with Claude Code and Codex after project review.",
+    description: "HTTPS servers for Claude Code, Codex, OpenCode and Command Code (edit mode) after project review.",
     example: '[\n  { "name": "docs", "url": "https://docs.example.com/mcp" }\n]',
     empty: "Save a JSON array of names and HTTPS endpoints without credentials, headers or query strings.",
   },
@@ -254,6 +292,9 @@ function hookRows(data: unknown): Hook[] {
 
 export function SharedJsonSettings({ kind, project, exists, content, edit }: { kind: Kind; project: string | undefined; exists: boolean; content?: string; edit: (imported?: string) => Promise<void> }) {
   const { busy, error, run } = useAction();
+  const prefs = usePrefs();
+  const [personalMcp, setPersonalMcp] = useState(prefs.personalMcp || "[]");
+  const [personalSaved, setPersonalSaved] = useState(false);
   const [selected, setSelected] = useState(0);
   const copy = sharedJson[kind];
   const data = parseSharedJson(content);
@@ -263,7 +304,7 @@ export function SharedJsonSettings({ kind, project, exists, content, edit }: { k
     if (kind === "hooks") await edit(await readClaudeHooks());
     else if (kind === "plugins") await edit(await readClaudePlugins());
     else if (project) {
-      const file = await pickFile({ title: "Choose .claude.json or .mcp.json", filters: [{ name: "JSON", extensions: ["json"] }] });
+      const file = await pickFile({ title: t("Choose .claude.json or .mcp.json"), filters: [{ name: "JSON", extensions: ["json"] }] });
       if (typeof file === "string") await edit(await readClaudeMcp(project, file));
     }
   }
@@ -275,14 +316,14 @@ export function SharedJsonSettings({ kind, project, exists, content, edit }: { k
     if (servers.length) list = (
       <section className="card" style={{ overflow: "hidden" }}>
         <table className="mcp-table">
-          <thead><tr><th>Server</th><th>Endpoint</th>{allProviders.map((id) => <th key={id}>{providerNames[id].split(" ")[0]}</th>)}</tr></thead>
+          <thead><tr><th>{t("Server")}</th><th>{t("Endpoint")}</th>{allProviders.map((id) => <th key={id}>{providerNames[id].split(" ")[0]}</th>)}</tr></thead>
           <tbody>{servers.map((s, i) => (
             <tr key={i}>
               <td className="font-mono" style={{ color: "var(--text-primary)" }}>{s.name}</td>
               <td className="font-mono" style={{ ...mono, maxWidth: 220, color: "var(--text-secondary)" }}>{s.url}</td>
-              {allProviders.map((id) => <td key={id} style={{ color: "var(--text-muted)" }}>{id === "claude" || id === "codex"
-                ? <span style={{ color: "var(--success)" }} role="img" aria-label={`${providerNames[id]} can use ${s.name}`}><Icon name="check" /></span>
-                : <span aria-label={`Not available in ${providerNames[id]}`}>—</span>}</td>)}
+              {allProviders.map((id) => <td key={id} style={{ color: "var(--text-muted)" }}>{id === "opencode" ? <span>{t("Config only")}</span> : id !== "command"
+                ? <span style={{ color: "var(--success)" }} role="img" aria-label={t("{0} can use {1}", providerNames[id], s.name)}><Icon name="check" /></span>
+                : <span>{t("Edit only")}</span>}</td>)}
             </tr>
           ))}</tbody>
         </table>
@@ -295,24 +336,24 @@ export function SharedJsonSettings({ kind, project, exists, content, edit }: { k
       list = (
         <section className="card" style={{ overflow: "hidden" }}>
           <table className="hooks-table">
-            <thead><tr><th>Event</th><th>Command</th><th>Providers</th><th>Compatibility</th></tr></thead>
+            <thead><tr><th>{t("Event")}</th><th>{t("Command")}</th><th>{t("Providers")}</th><th>{t("Compatibility")}</th></tr></thead>
             <tbody>{rows.map((h, i) => (
               <tr key={i} className={h === hook ? "is-selected" : undefined} onClick={() => setSelected(i)}>
                 <td className="font-mono" style={{ color: "var(--text-primary)" }}>{h.event}</td>
                 <td className="font-mono" style={{ ...mono, maxWidth: 220, color: "var(--text-secondary)" }}>{h.command}</td>
                 <td style={{ color: "var(--text-secondary)" }}>Claude Code</td>
-                <td><span className="badge">Claude only</span></td>
+                <td><span className="badge">{t("Claude only")}</span></td>
               </tr>
             ))}</tbody>
           </table>
         </section>
       );
       detail = hook && (
-        <aside className="panel" aria-label="Hook details" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}><span className="font-mono" style={{ fontSize: 13 }}>{hook.event}</span><span className="badge">Claude only</span></div>
-          <div style={{ display: "grid", gap: 6 }}><span style={secondary}>Command</span><pre className="font-mono trust-code" style={{ margin: 0 }}>{hook.command}</pre></div>
-          {hook.matcher && <div style={{ display: "grid", gap: 4 }}><span style={secondary}>Matcher</span><span className="font-mono" style={{ fontSize: 12 }}>{hook.matcher}</span></div>}
-          {hook.timeout !== undefined && <div style={{ display: "grid", gap: 4 }}><span style={secondary}>Timeout</span><span className="font-mono" style={{ fontSize: 12 }}>{hook.timeout} s</span></div>}
+        <aside className="panel" aria-label={t("Hook details")} style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}><span className="font-mono" style={{ fontSize: 13 }}>{hook.event}</span><span className="badge">{t("Claude only")}</span></div>
+          <div style={{ display: "grid", gap: 6 }}><span style={secondary}>{t("Command")}</span><pre className="font-mono trust-code" style={{ margin: 0 }}>{hook.command}</pre></div>
+          {hook.matcher && <div style={{ display: "grid", gap: 4 }}><span style={secondary}>{t("Matcher")}</span><span className="font-mono" style={{ fontSize: 12 }}>{hook.matcher}</span></div>}
+          {hook.timeout !== undefined && <div style={{ display: "grid", gap: 4 }}><span style={secondary}>{t("Timeout")}</span><span className="font-mono" style={{ fontSize: 12 }}>{hook.timeout} s</span></div>}
         </aside>
       );
     }
@@ -321,7 +362,7 @@ export function SharedJsonSettings({ kind, project, exists, content, edit }: { k
     const id = ids[Math.min(selected, ids.length - 1)];
     if (Array.isArray(ids) && ids.length) {
       list = (
-        <section className="card" style={{ overflow: "hidden" }} aria-label="Enabled plugins">
+        <section className="card" style={{ overflow: "hidden" }} aria-label={t("Enabled plugins")}>
           {ids.map((p, i) => {
             const [name, market] = String(p).split("@");
             return (
@@ -340,18 +381,35 @@ export function SharedJsonSettings({ kind, project, exists, content, edit }: { k
   }
 
   return (
-    <Section wide title={copy.title} description={copy.description}
+    <Section wide title={t(copy.title)} description={t(copy.description)}
       actions={project && <>
-        {!exists && <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => run(importClaude)}>{copy.importLabel}</button>}
-        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => run(() => edit())}>{exists ? copy.edit : copy.add}</button>
+        {!exists && <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => run(importClaude)}>{t(copy.importLabel)}</button>}
+        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => run(() => edit())}>{t(exists ? copy.edit : copy.add)}</button>
       </>}>
+      {kind === "mcp" && <section className="card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
+        <strong>{t("Personal MCP servers")}</strong>
+        <p style={secondary}>{t("All projects · Command Code requires edit mode. Import accepts HTTPS servers and API headers that reference environment variables. Review each destination before saving. Literal keys and unsupported servers are omitted. Approved project servers take precedence by name.")}</p>
+        <textarea aria-label={t("Personal MCP servers")} className="input" style={{ height: "auto" }} rows={6} value={personalMcp} onChange={(event) => { setPersonalMcp(event.target.value); setPersonalSaved(false); }} />
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => run(async () => {
+            const file = await pickFile({ title: t("Choose Claude MCP configuration"), filters: [{ name: "JSON", extensions: ["json"] }] });
+            if (typeof file === "string") { setPersonalMcp(await readClaudeMcp("", file)); setPersonalSaved(false); }
+          })}>{t("Import Claude MCP")}</button>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => run(async () => {
+            await validatePersonalMcp(personalMcp); updatePrefs({ personalMcp });
+            if (loadPrefs().personalMcp !== personalMcp) throw new Error(t("Could not save personal MCP servers locally."));
+            setPersonalSaved(true);
+          })}>{t("Save personal servers")}</button>
+          {personalSaved && <span role="status">{t("Saved")}</span>}
+        </div>
+      </section>}
       {!project ? <NoProject what={copy.title.toLowerCase()} /> : (
         <div className="two-col">
           <div style={{ display: "flex", flexDirection: "column", gap: 12, minWidth: 0 }}>
-            {invalid && <p className="banner banner-error" role="alert" style={{ margin: 0 }}>{copy.path} is not valid JSON. Edit it to fix the format.</p>}
-            {list ?? <EmptyList title={`No ${copy.title.toLowerCase()} yet`} hint={copy.empty} />}
+            {invalid && <p className="banner banner-error" role="alert" style={{ margin: 0 }}>{t("Invalid JSON in {0}. Edit the file to fix it.", copy.path)}</p>}
+            {list ?? <EmptyList title={t(kind === "mcp" ? "No project servers yet" : kind === "hooks" ? "No project hooks yet" : "No project plugins yet")} hint={t(copy.empty)} />}
           </div>
-          {detail ?? <Preview label={exists ? copy.path : "Format"} aside={exists ? "Read-only preview" : copy.path}><Code>{exists ? (data === undefined ? content : JSON.stringify(data, null, 2)) : copy.example}</Code></Preview>}
+          {detail ?? <Preview label={exists ? copy.path : t("Format")} aside={exists ? t("Read-only preview") : copy.path}><Code>{exists ? (data === undefined ? content : JSON.stringify(data, null, 2)) : copy.example}</Code></Preview>}
         </div>
       )}
       <ErrorBanner error={error} />
@@ -405,25 +463,25 @@ export function ProjectGraph({ project }: { project: string | undefined }) {
   const graph = status?.snapshot;
   const problem = error || loadError || status?.error;
   return (
-    <Section title="Git & Graph" description="Git checkpoints between agent handoffs and graphify indexing of the project."
+    <Section title={t("Git & Graph")} description={t("Git checkpoints between agent handoffs and graphify indexing of the project.")}
       actions={project && <button type="button" className="btn btn-primary" disabled={!status?.available || status.running || busy} onClick={() => run(() => refreshGraph(project))}>
-        {status?.running || busy ? "Indexing…" : "Update graph"}
+        {status?.running || busy ? t("Indexing…") : t("Update graph")}
       </button>}>
       {project ? (
         <>
           <section className="card" style={{ overflow: "hidden" }}>
-            <Toggle label="Checkpoint before each agent switch" hint="Always on: Phobos saves a git ref before handing the chat to another provider." checked />
+            <Toggle label={t("Checkpoint before each agent switch")} hint={t("Always on: Phobos saves a git ref before handing the chat to another provider.")} checked />
             <div style={{ borderTop: "1px solid var(--border)" }} />
-            <Toggle label="Graph auto-update on turn end" hint="Refresh graphify symbol edges after every agent turn." checked={auto}
+            <Toggle label={t("Graph auto-update on turn end")} hint={t("Refresh graphify symbol edges after every agent turn.")} checked={auto}
               onChange={(v) => { setGraphAfterTurn(project, v); setAuto(v); }} />
           </section>
-          {problem && <p className="banner banner-error" role="alert" style={{ margin: 0 }}>{problem}</p>}
-          {status && !status.available && <p style={{ margin: 0, ...secondary }}>Graphify and Bubblewrap must be available in PATH.</p>}
+          {problem && <p className="banner banner-error" role="alert" style={{ margin: 0 }}>{translateError(problem)}</p>}
+          {status && !status.available && <p style={{ margin: 0, ...secondary }}>{t("Graphify and Bubblewrap must be available in PATH.")}</p>}
           {graph ? (
             <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                <span style={{ fontSize: 13, fontWeight: 500 }}>Most connected symbols</span>
-                <span className="font-mono tabular-nums" style={muted}>{graph.nodes} nodes · {graph.edges} edges · updated {clock(graph.updated_at)}</span>
+                <span style={{ fontSize: 13, fontWeight: 500 }}>{t("Most connected symbols")}</span>
+                <span className="font-mono tabular-nums" style={muted}>{t("Nodes: {0} · Edges: {1}", graph.nodes, graph.edges)} · {t("Updated at {0}", clock(graph.updated_at))}</span>
               </div>
               <div className="card" style={{ overflow: "hidden" }}>
                 {graph.hubs.map((hub, i) => (
@@ -437,14 +495,14 @@ export function ProjectGraph({ project }: { project: string | undefined }) {
                 ))}
               </div>
             </section>
-          ) : status?.available && !status.running && !problem && <p style={{ margin: 0, ...secondary }}>Update the graph to index this project.</p>}
+          ) : status?.available && !status.running && !problem && <p style={{ margin: 0, ...secondary }}>{t("Update the graph to index this project.")}</p>}
           {updates.length > 0 && (
             <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <span style={{ fontSize: 13, fontWeight: 500 }}>Recent graph updates</span>
+              <span style={{ fontSize: 13, fontWeight: 500 }}>{t("Recent graph updates")}</span>
               <div className="card" style={{ overflow: "hidden" }}>
                 {updates.map((u, i) => (
                   <div key={u.ts} style={{ padding: "10px 16px", borderTop: i ? "1px solid var(--border)" : 0, display: "flex", justifyContent: "space-between", gap: 12, fontSize: 12 }}>
-                    <span className="font-mono" style={{ color: "var(--text-secondary)" }}>{u.text.replace("Graph updated: ", "")}</span>
+                    <span className="font-mono" style={{ color: "var(--text-secondary)" }}>{u.text.replace(/^Graph updated: (\d+) nodes, (\d+) edges$/, (_, nodes, edges) => t("Nodes: {0} · Edges: {1}", +nodes, +edges))}</span>
                     <span className="font-mono tabular-nums" style={{ color: "var(--text-muted)" }}>{clock(u.ts)}</span>
                   </div>
                 ))}

@@ -29,7 +29,7 @@ pub struct Entry {
 
 #[derive(Serialize)]
 pub struct Document {
-    text: String,
+    pub(crate) text: String,
     revision: String,
 }
 
@@ -225,7 +225,7 @@ pub fn open_regular(parent: &OwnedFd, path: &Path) -> std::io::Result<(File, Met
     Ok((file, meta))
 }
 
-fn read(parent: &OwnedFd, path: &Path, limit: usize) -> io::Result<(Document, Metadata)> {
+pub(crate) fn read(parent: &OwnedFd, path: &Path, limit: usize) -> io::Result<(Document, Metadata)> {
     let (file, meta) = open_regular(parent, path)?;
     let too_large = || {
         io::Error::new(

@@ -1,3 +1,4 @@
+import { t } from "@/state/i18n";
 import { useEffect, useRef, type ReactNode } from "react";
 import { Icon } from "./Icon";
 
@@ -30,7 +31,7 @@ export function Viewer({ kind, title, actions, onClose, children }: { kind: "ima
       <header className="viewer-head">
         <span className="viewer-title">{title}</span>
         {actions}
-        <button type="button" className="viewer-btn" aria-label="Close" autoFocus onClick={() => void close()}><Icon name="x" /></button>
+        <button type="button" className="viewer-btn" aria-label={t("Close")} autoFocus onClick={() => void close()}><Icon name="x" /></button>
       </header>
       {children}
     </dialog>

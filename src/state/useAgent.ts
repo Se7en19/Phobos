@@ -1,3 +1,4 @@
+import { t, translateError } from "@/state/i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { startTurn as ipcStart, stopTurn, gitCommitPush } from "../ipc";
@@ -9,11 +10,13 @@ import { recordTurn } from "./usage";
 import { providerNames, type AgentAccess, type ProviderId } from "../ipc";
 import { toast } from "../ui/toast";
 import { gitPublishRequest } from "./git";
+import { loadPrefs } from "./prefs";
 
 type Envelope = AgentEvent & { turn_id: string };
 
 export function useAgent() {
   const [chats, setChats] = useState<Record<string, ChatState>>(loadChats);
+  const [doctor, setDoctor] = useState(false);
   const [usageProvider, setUsageProvider] = useState<ProviderId>();
   const turns = useRef(new Map<string, { key: string; path: string; stopped: boolean; provider: ProviderId; git?: boolean }>());
   const listener = useRef<Promise<UnlistenFn> | null>(null);
@@ -23,7 +26,7 @@ export function useAgent() {
 
   const persist = useCallback((value: Record<string, ChatState>) => {
     if (saveChats(value)) storageFailed.current = false;
-    else if (!storageFailed.current) { storageFailed.current = true; toast("Could not save chat history. Check available storage.", "error"); }
+    else if (!storageFailed.current) { storageFailed.current = true; toast(t("Could not save chat history. Check available storage."), "error"); }
   }, []);
   useEffect(() => { if (!Object.values(chats).some((c) => c.turnId)) persist(chats); }, [chats, persist]);
   useEffect(() => {
@@ -37,7 +40,9 @@ export function useAgent() {
       const turn = turns.current.get(payload.turn_id);
       if (!active || !turn) return;
       const { key } = turn;
-      const event = payload.kind === "done" && turn.stopped ? { ...payload, ok: false, error: "Turn stopped" } : payload;
+      const event = payload.kind === "done" && (turn.stopped || payload.error)
+        ? { ...payload, ok: false, error: turn.stopped ? t("Turn stopped") : translateError(payload.error) }
+        : payload;
       if (payload.kind === "done") {
         turns.current.delete(payload.turn_id);
         const done = event as Extract<AgentEvent, { kind: "done" }>;
@@ -54,10 +59,11 @@ export function useAgent() {
     const key = taskId ? taskChatKey(taskId) : chatKey;
     const chat = taskId ? emptyChat : chatsRef.current[key] ?? emptyChat;
     const local = !taskId && !retry && !followUpId && !request.shown?.files.length && !request.images?.length ? (request.shown?.text ?? request.prompt).trim() : "";
+    if (local === "/doctor") { setDoctor(true); return; }
     if (local === "/usage") { setUsageProvider(request.provider); return; }
     const git = gitPublishRequest(local);
     if (git && [...turns.current.values()].some((turn) => turn.path === path)) {
-      toast("Wait for the active project turn to finish before running Git.", "error");
+      toast(t("Wait for the active project turn to finish before running Git."), "error");
       return;
     }
     const running = !!chat.turnId || [...turns.current.values()].some((turn) => turn.key === key);
@@ -80,9 +86,9 @@ export function useAgent() {
       });
       try {
         const text = await gitCommitPush(path, git.message, git.push);
-        setChats((c) => c[key]?.turnId === turnId ? { ...c, [key]: applyEvent(applyEvent(c[key], { kind: "text", text }), { kind: "done", ok: !turn.stopped, error: turn.stopped ? "Turn stopped" : null, cost_usd: null, duration_ms: null }) } : c);
+        setChats((c) => c[key]?.turnId === turnId ? { ...c, [key]: applyEvent(applyEvent(c[key], { kind: "text", text }), { kind: "done", ok: !turn.stopped, error: turn.stopped ? t("Turn stopped") : null, cost_usd: null, duration_ms: null }) } : c);
       } catch (e) {
-        setChats((c) => c[key]?.turnId === turnId ? { ...c, [key]: applyEvent(c[key], { kind: "done", ok: false, error: turn.stopped ? "Turn stopped" : String(e), cost_usd: null, duration_ms: null }) } : c);
+        setChats((c) => c[key]?.turnId === turnId ? { ...c, [key]: applyEvent(c[key], { kind: "done", ok: false, error: turn.stopped ? t("Turn stopped") : String(e), cost_usd: null, duration_ms: null }) } : c);
       } finally { turns.current.delete(turnId); }
       return;
     }
@@ -93,14 +99,15 @@ export function useAgent() {
     turns.current.set(turnId, turn);
     setChats((c) => ({ ...c, [key]: { ...startTurn(taskId ? emptyChat : c[key] ?? emptyChat, request, turnId, undefined, followUpId), projectPath: path, updatedAt: Date.now() } }));
     try {
-      if (!listener.current) throw new Error("Chat is still starting");
+      if (!listener.current) throw new Error(t("Chat is still starting"));
       await listener.current;
-      if (turn.stopped) throw new Error("Turn stopped");
-      await ipcStart({ turnId, projectPath: path, provider: request.provider, model: request.model, effort: request.effort, prompt, sessionId, access, trustedFingerprint, skill: request.skill, graphAfterTurn: !taskId && graphAfterTurn(path), boardTask: !!taskId, images: request.images });
+      if (turn.stopped) throw new Error(t("Turn stopped"));
+      const prefs = loadPrefs();
+      await ipcStart({ turnId, projectPath: path, provider: request.provider, model: request.model, effort: request.effort, prompt, sessionId, access, trustedFingerprint, skill: request.skill, personalRules: prefs.personalRules, personalMcp: prefs.personalMcp, graphAfterTurn: !taskId && graphAfterTurn(path), boardTask: !!taskId, images: request.images });
       if (turn.stopped) await stopTurn(turnId);
     } catch (e) {
       turns.current.delete(turnId);
-      const error = turn.stopped ? "Turn stopped" : String(e);
+      const error = turn.stopped ? t("Turn stopped") : String(e);
       log(turn.stopped ? "warn" : "error", `${providerNames[request.provider]}: ${error}`);
       setChats((c) => c[key]?.turnId === turnId ? { ...c, [key]: applyEvent(c[key], { kind: "done", ok: false, error, cost_usd: null, duration_ms: null }) } : c);
     }
@@ -150,5 +157,5 @@ export function useAgent() {
     setChats((current) => { const next = { ...current }; delete next[key]; return next; });
   }, []);
 
-  return { chats, send, stop, retry, removeChat, removeFollowUp, resumeFollowUps, usageProvider, closeUsage: () => setUsageProvider(undefined) };
+  return { doctor, closeDoctor: () => setDoctor(false), chats, send, stop, retry, removeChat, removeFollowUp, resumeFollowUps, usageProvider, closeUsage: () => setUsageProvider(undefined) };
 }

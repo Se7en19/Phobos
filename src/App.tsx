@@ -1,7 +1,8 @@
+import { t } from "@/state/i18n";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { isReady, detectProviders, localUser, openHooks, openMcp, openPlugins, openRules, openSkill, projectConfig, sharedHooksPath, sharedMcpPath, sharedPluginsPath, sharedRulesPath, sharedSkillsPath, type DiskDocument, type ProjectConfig, type AgentAccess, type ProviderId, type ProviderStatus } from "./ipc";
+import { isReady, detectProviders, listPersonalSkills, localUser, openHooks, openMcp, openPlugins, openRules, openSkill, projectConfig, sharedHooksPath, sharedMcpPath, sharedPluginsPath, sharedRulesPath, sharedSkillsPath, type DiskDocument, type ProjectConfig, type AgentAccess, type ProviderId, type ProviderStatus } from "./ipc";
 import { loadPrefs, usePrefs } from "./state/prefs";
 import { loadCurrent, loadTrusted, trustProject, loadRecent, openProject, tildePath, type Project } from "./state/projects";
 import { useAgent } from "./state/useAgent";
@@ -55,6 +56,9 @@ export default function App() {
   const [overlay, setOverlay] = useState(false);
   const [trusted, setTrusted] = useState<Record<string, string>>(loadTrusted);
   const [config, setConfig] = useState<ProjectConfig | null>(null);
+  const [personalSkills, setPersonalSkills] = useState<[string, boolean][]>([]);
+  const enabledSkills = personalSkills.filter(([, active]) => active);
+  const refreshPersonalSkills = useCallback(async () => setPersonalSkills(await listPersonalSkills()), []);
   const configFp = config?.fingerprint ?? null;
   const fileText = (path: string) => config?.files.find((file) => file.file === path)?.content;
   const hasRules = config?.files.some((file) => file.file === sharedRulesPath) === true;
@@ -95,7 +99,7 @@ export default function App() {
 
   useEffect(() => {
     const off = getCurrentWindow().onCloseRequested((event) => {
-      if (dirty.current && !window.confirm("Close Phobos and discard unsaved edits?")) event.preventDefault();
+      if (dirty.current && !window.confirm(t("Close Phobos and discard unsaved edits?"))) event.preventDefault();
     });
     return () => { void off.then((unlisten) => unlisten(), () => {}); };
   }, []);
@@ -108,6 +112,7 @@ export default function App() {
   }, []);
 
   useEffect(() => { localUser().then(setUser); rescan(); }, [rescan]);
+  useEffect(() => { void refreshPersonalSkills().catch(() => {}); }, [refreshPersonalSkills]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (matches(e, comboOf(prefs, "mode"))) { e.preventDefault(); setNav("chat"); setTaskBoard(false); setMode((m) => { if (m === "chat") setEditorOpened(true); return m === "chat" ? "editor" : "chat"; }); }
@@ -142,11 +147,11 @@ export default function App() {
   const openChat = (key: string) => { if (project) setActiveChats((current) => ({ ...current, [project.path]: key })); setMode("chat"); setNav("chat"); setTaskBoard(false); };
   const newChat = () => openChat(`chat:${crypto.randomUUID()}`);
   const deleteChat = (key: string) => {
-    if (agents.chats[key]?.turnId || !window.confirm("Delete this chat and its local history?")) return;
+    if (agents.chats[key]?.turnId || !window.confirm(t("Delete this chat and its local history?"))) return;
     agents.removeChat(key);
     if (key === chatKey) newChat();
   };
-  const pickFolder = async () => { const dir = await openDialog({ directory: true, title: "Open a project", defaultPath: loadPrefs().projectsFolder || undefined }); if (typeof dir === "string") use(dir); };
+  const pickFolder = async () => { const dir = await openDialog({ directory: true, title: t("Open a project"), defaultPath: loadPrefs().projectsFolder || undefined }); if (typeof dir === "string") use(dir); };
   const go = (t: NavTarget) => {
     setTaskBoard(false);
     if (t === "integrations") { setSettingsPage("Graph"); setNav("settings"); return; }
@@ -160,7 +165,7 @@ export default function App() {
     const doc = await load(projectPath);
     if (activeProject.current !== projectPath) return;
     if (path !== sharedRulesPath && imported && (doc.revision || workspace.files.some((file) => file.path === path))) {
-      throw new Error(`${path} already exists or is open in the editor.`);
+      throw new Error(t("{0} already exists or is open in the editor.", path));
     }
     updateWorkspace((s) => {
       const current = s.files.find((file) => file.path === path);
@@ -220,7 +225,7 @@ export default function App() {
         {settingsPage === "Connections" ? <Connections providers={providers} user={user} rescan={rescan} signIn={() => setSettingsPage("Sign-in methods")} />
           : settingsPage === "Appearance" ? <Appearance />
           : settingsPage === "Rules" ? <SharedRules key={projectPath} project={projectPath} exists={hasRules} content={fileText(sharedRulesPath)} edit={(imported) => editShared(sharedRulesPath, openRules, imported)} />
-          : settingsPage === "Skills" ? <SharedSkills key={projectPath} project={projectPath} skills={skills}
+          : settingsPage === "Skills" ? <SharedSkills key={projectPath} project={projectPath} skills={skills} personalSkills={personalSkills} refreshPersonalSkills={refreshPersonalSkills}
               edit={(name, imported) => editShared(`${sharedSkillsPath}/${name}/SKILL.md`, (project) => openSkill(project, name), imported)} />
           : settingsPage === "MCP servers" ? <SharedJsonSettings key={`mcp:${projectPath}`} kind="mcp" project={projectPath} exists={hasMcp} content={fileText(sharedMcpPath)} edit={(imported) => editShared(sharedMcpPath, openMcp, imported)} />
           : settingsPage === "Hooks" ? <SharedJsonSettings key={`hooks:${projectPath}`} kind="hooks" project={projectPath} exists={hasHooks} content={fileText(sharedHooksPath)} edit={(imported) => editShared(sharedHooksPath, openHooks, imported)} />
@@ -231,15 +236,15 @@ export default function App() {
       )}
     <div className="workspace-frame" hidden={nav === "settings"}>
     <div className="app-shell">
-      {!showingEditor && <Sidebar openSettings={openSettings} skillCount={skills.length} servers={Array.isArray(servers) ? servers.length : undefined} connected={connected} active={taskBoard ? "board" : nav} go={go} user={prefs.profileName.trim() || user} project={project} recent={recent} openRecent={(p) => use(p.path)}
+      {!showingEditor && <Sidebar openSettings={openSettings} skillCount={skills.length + enabledSkills.length} servers={Array.isArray(servers) ? servers.length : undefined} connected={connected} active={taskBoard ? "board" : nav} go={go} user={prefs.profileName.trim() || user} project={project} recent={recent} openRecent={(p) => use(p.path)}
         chats={recentChats.map(([key, item]) => ({ key, title: chatTitle(item), running: !!item.turnId }))} activeChat={chatKey} newChat={newChat} openChat={openChat} deleteChat={deleteChat}
         collapsed={collapsed} setCollapsed={setCollapsed} overlay={overlay} setOverlay={setOverlay} side={prefs.sidebar} />}
       <div className="main-col">
         <header className="topbar">
           {taskBoard && project ? (
             <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
-              <span style={{ fontSize: 14, fontWeight: 500, color: "var(--text-primary)" }}>Task board</span>
-              <span className="tabular-nums" style={{ fontSize: 12, color: "var(--text-muted)" }}>{projectTasks.filter((t) => t.status !== "done").length} active</span>
+              <span style={{ fontSize: 14, fontWeight: 500, color: "var(--text-primary)" }}>{t("Task board")}</span>
+              <span className="tabular-nums" style={{ fontSize: 12, color: "var(--text-muted)" }}>{t("Active tasks: {0}", projectTasks.filter((task) => task.status !== "done").length)}</span>
               <span className="font-mono" style={{ fontSize: 12, color: "var(--text-muted)" }}>{project.name}</span>
             </div>
           ) : project ? (
@@ -248,13 +253,13 @@ export default function App() {
               <span className="font-mono" style={{ fontSize: 12, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{tildePath(project.path, user)}</span>
             </div>
           ) : (
-            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>No project open</div>
+            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{t("No project open")}</div>
           )}
-          <div role="tablist" aria-label="Workspace mode" className="segmented">
+          <div role="tablist" aria-label={t("Workspace mode")} className="segmented">
             {(["chat", "editor"] as const).map((m) => (
               <button key={m} role="tab" aria-selected={!placeholder && !taskBoard && mode === m} type="button" className="segmented-item"
                 onClick={() => { setMode(m); if (m === "editor") setEditorOpened(true); setNav("chat"); setTaskBoard(false); }}>
-                {m === "chat" ? "Chat" : "Editor"}
+                {m === "chat" ? t("Chat") : t("Editor")}
               </button>
             ))}
           </div>
@@ -262,7 +267,7 @@ export default function App() {
             {showingEditor && project && (
               <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
                 {([["explorer", "Toggle explorer", "panel-left"], ["terminal", "Toggle terminal", "terminal"], ["agent", "Toggle agent panel", "bot"]] as const).map(([key, label, icon]) => (
-                  <button key={key} type="button" aria-label={label} aria-pressed={panels[key]} className="btn btn-ghost btn-icon"
+                  <button key={key} type="button" aria-label={t(label)} aria-pressed={panels[key]} className="btn btn-ghost btn-icon"
                     style={{ width: 28, height: 28, ...(panels[key] ? { background: "var(--surface-high)", color: key === "agent" ? "var(--on-accent-subtle)" : "var(--text-primary)" } : {}) }}
                     onClick={() => setPanels((p) => ({ ...p, [key]: !p[key] }))}><Icon name={icon} /></button>
                 ))}
@@ -270,19 +275,19 @@ export default function App() {
             )}
             {nav === "chat" && !showingEditor && !taskBoard && project && (
               <>
-                <button ref={chatTerminalButton} type="button" className="btn btn-secondary btn-icon" aria-label="Terminal" aria-pressed={chatTerminal} title="Terminal"
+                <button ref={chatTerminalButton} type="button" className="btn btn-secondary btn-icon" aria-label={t("Terminal")} aria-pressed={chatTerminal} title={t("Terminal")}
                   onClick={() => setChatTerminal((open) => !open)}><Icon name="terminal" /></button>
-                <button type="button" className="btn btn-secondary" onClick={() => go("board")}>Task board</button>
+                <button type="button" className="btn btn-secondary" onClick={() => go("board")}>{t("Task board")}</button>
               </>
             )}
             {taskBoard && project && (
-              <button type="button" className="btn btn-primary" onClick={() => setComposing(true)}><Icon name="plus" /><span>New task</span></button>
+              <button type="button" className="btn btn-primary" onClick={() => setComposing(true)}><Icon name="plus" /><span>{t("New task")}</span></button>
             )}
           </div>
         </header>
         {nav === "agents" ? <Agents providers={providers} running={running} openChat={() => { setMode("chat"); setNav("chat"); }}
             viewLogs={() => { setSettingsPage("Logs"); setNav("settings"); }} configure={() => { setSettingsPage("Connections"); setNav("settings"); }} />
-          : nav === "workspaces" ? <NoProject title="Workspaces" recent={recent} user={user} open={pickFolder} openRecent={(p) => use(p.path)} />
+          : nav === "workspaces" ? <NoProject title={t("Workspaces")} recent={recent} user={user} open={pickFolder} openRecent={(p) => use(p.path)} />
           : taskBoard && project ? <TaskBoard key={project.path} project={project.path} tasks={projectTasks} chats={agents.chats} providers={providers}
             storageError={taskStorageError} composing={composing} setComposing={setComposing} reviewRequired={hasSharedConfig && trust !== "yes"} onTrust={onTrust}
             add={(prompt, provider) => {
@@ -300,7 +305,7 @@ export default function App() {
             <div className="chat-content">
               <Chat key={chatKey} project={project} recent={recent} user={user} providers={providers} open={pickFolder} openSettings={openSettings}
                 access={access} setAccess={(provider, value) => setAccess((modes) => ({ ...modes, [provider]: value }))}
-                agent={{ chat, trust, hasSharedConfig, skills: skills.filter((skill) => skill.ready).map((skill) => skill.name),
+                agent={{ chat, trust, hasSharedConfig, skills: [...enabledSkills.map(([name]) => `personal:${name}`), ...skills.filter((skill) => skill.ready).map((skill) => skill.name)],
                   onTrust,
                   send: (request, value) => project && agents.send(project.path, request, value, storedFp, false, undefined, chatKey),
                   removeFollowUp: (id) => agents.removeFollowUp(chatKey, id),
@@ -308,14 +313,14 @@ export default function App() {
                   stop: () => project && agents.stop(chatKey),
                   retry: (value) => project && agents.retry(project.path, value, storedFp, chatKey) }} openRecent={(p) => use(p.path)} />
             </div>
-            {chatTerminal && projectPath && <ResizablePanel as="section" label="Integrated terminal" className="terminal-panel" edge="left" min={240} max={760} maxPercent={60}>
-              <Suspense fallback={<div role="status">Loading terminal…</div>}>
+            {chatTerminal && projectPath && <ResizablePanel as="section" label={t("Integrated terminal")} className="terminal-panel" edge="left" min={240} max={760} maxPercent={60}>
+              <Suspense fallback={<div role="status">{t("Loading terminal…")}</div>}>
                 <Terminal key={projectPath} project={projectPath} close={() => { setChatTerminal(false); chatTerminalButton.current?.focus(); }} />
               </Suspense>
             </ResizablePanel>}
           </div>}
         {editorOpened && <div className="editor-host" hidden={!showingEditor}>
-          <Suspense fallback={<div className="editor-welcome" role="status">Loading editor…</div>}>
+          <Suspense fallback={<div className="editor-welcome" role="status">{t("Loading editor…")}</div>}>
             <Editor key={projectPath} project={project} workspace={workspace} update={updateWorkspace} openProject={pickFolder} recent={recent} user={user} openRecent={(p) => use(p.path)} goChat={() => setMode("chat")}
               panels={panels} setPanels={setPanels} chat={chat}
               ask={(prompt) => {
@@ -336,6 +341,14 @@ export default function App() {
         openLogs={() => openSettings("Logs")} openAgents={() => go("agents")} openConnections={() => openSettings("Connections")} />}
     </div>
       <Toasts />
+      {agents.doctor && <dialog className="dialog" aria-label={t("Claude Code doctor")} style={{ width: "90vw", maxWidth: 900 }}
+        ref={(node) => { if (node && !node.open) node.showModal(); }} onClose={agents.closeDoctor}>
+        <div className="terminal-panel" style={{ height: "70vh" }}>
+          <Suspense fallback={<span role="status">{t("Starting Claude Code…")}</span>}>
+            <Terminal doctor project={t("Claude Code doctor") + " · ~"} close={agents.closeDoctor} />
+          </Suspense>
+        </div>
+      </dialog>}
       {agents.usageProvider && <UsageDialog key={agents.usageProvider} provider={agents.usageProvider} onClose={agents.closeUsage} />}
     </>
   );

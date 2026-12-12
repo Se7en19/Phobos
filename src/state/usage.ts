@@ -1,4 +1,5 @@
 // Historial de turnos terminados, para la gráfica de uso. Solo se guardan 30 días.
+import { t } from "@/state/i18n";
 import { useSyncExternalStore } from "react";
 import type { ProviderId } from "../ipc";
 
@@ -9,9 +10,9 @@ function codexQuotas(value: unknown): UsageGroup[] {
   return buckets.flatMap(([id, quota]) => {
     if (!quota) return [];
     const windows = [quota.primary, quota.secondary].flatMap((window) => {
-      const label = window?.windowDurationMins === 300 ? "Session (5 hours)"
-        : window?.windowDurationMins === 10_080 ? "Weekly (7 days)"
-        : window?.windowDurationMins ? `${window.windowDurationMins} minute window` : "Usage window";
+      const label = window?.windowDurationMins === 300 ? t("Session (5 hours)")
+        : window?.windowDurationMins === 10_080 ? t("Weekly (7 days)")
+        : window?.windowDurationMins ? t("{0} minute window", window.windowDurationMins) : t("Usage window");
       return meter(label, window?.usedPercent, window?.resetsAt);
     });
     return windows.length ? [{ name: quota.limitName || quota.normalModelSlug || id, windows }] : [];
@@ -42,10 +43,10 @@ export function usageReport(provider: ProviderId, value: unknown): { groups: Usa
   if (provider !== "claude") return { groups: [] };
   const { rate_limits, behaviors } = (value ?? {}) as ClaudeUsage;
   const windows = [
-    ...meter("Session (5 hours)", rate_limits?.five_hour?.utilization, rate_limits?.five_hour?.resets_at),
-    ...meter("Weekly (7 days)", rate_limits?.seven_day?.utilization, rate_limits?.seven_day?.resets_at),
+    ...meter(t("Session (5 hours)"), rate_limits?.five_hour?.utilization, rate_limits?.five_hour?.resets_at),
+    ...meter(t("Weekly (7 days)"), rate_limits?.seven_day?.utilization, rate_limits?.seven_day?.resets_at),
     ...(Array.isArray(rate_limits?.model_scoped) ? rate_limits.model_scoped.flatMap((window) =>
-      meter(`Weekly · ${window?.display_name || "Model"}`, window?.utilization, window?.resets_at)) : []),
+      meter(t("Weekly · {0}", window?.display_name || t("Model")), window?.utilization, window?.resets_at)) : []),
   ];
   const breakdown: Partial<Record<UsagePeriod, UsageBreakdown>> = {};
   for (const period of ["day", "week"] as const) {

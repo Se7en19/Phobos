@@ -20,7 +20,7 @@ struct Session {
 }
 
 impl Session {
-    fn open(project: &Path, shell: &Path, size: PtySize) -> Result<Self, String> {
+    fn open(project: &Path, shell: &Path, size: PtySize, doctor: bool) -> Result<Self, String> {
         if !project.is_absolute() || !project.is_dir() {
             return Err("Choose a project folder first".into());
         }
@@ -31,6 +31,7 @@ impl Session {
         let input = pair.master.take_writer().map_err(|e| e.to_string())?;
         let mut command = CommandBuilder::new(shell);
         command.cwd(project);
+        if doctor { command.arg("/doctor"); }
         command.env("TERM", "xterm-256color");
         let child = pair
             .slave
@@ -151,6 +152,7 @@ pub async fn terminal_start(
     cols: u16,
     rows: u16,
     shell: Option<String>,
+    doctor: Option<bool>,
 ) -> Result<u64, String> {
     let terminals = Arc::clone(&terminals);
     tauri::async_runtime::spawn_blocking(move || {
@@ -162,10 +164,17 @@ pub async fn terminal_start(
         let shell = shell.filter(|s| installed_shells().contains(s)).map(Into::into)
             .or_else(|| std::env::var_os("SHELL").filter(|s| Path::new(s).is_absolute()))
             .unwrap_or_else(|| "/bin/sh".into());
+        let doctor = doctor.unwrap_or(false);
+        let (project, shell) = if doctor {
+            // Run the built-in slash command outside the unreviewed workspace.
+            let home = std::env::var("HOME").map_err(|_| "Missing home directory")?;
+            let exe = crate::providers::ProviderId::Claude.binary().ok_or("Claude Code is not installed")?;
+            (home, exe.into_os_string())
+        } else { (project, shell) };
         let session = Session::open(
             Path::new(&project),
             Path::new(&shell),
-            dimensions(cols, rows),
+            dimensions(cols, rows), doctor,
         )?;
         let id = terminals.next.fetch_add(1, Ordering::Relaxed);
         sessions.insert(id, Arc::new(session));
@@ -230,9 +239,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn doctor_launches_the_interactive_slash_command() {
+        let dir = std::env::current_dir().unwrap();
+        let session = Session::open(&dir,Path::new("/bin/echo"),dimensions(80,24),true).unwrap();
+        let frame = session.read();
+        assert!(String::from_utf8_lossy(&frame).contains("/doctor"));
+    }
+
+    #[test]
     fn terminal_shell_reads_input_and_returns_output_from_project() {
         let dir = std::env::current_dir().unwrap();
-        let session = Session::open(&dir, Path::new("/bin/sh"), dimensions(80, 24)).unwrap();
+        let session = Session::open(&dir, Path::new("/bin/sh"), dimensions(80, 24), false).unwrap();
         session
             .write(
                 "head -c 131072 /dev/zero | tr '\\000' x; printf 'PHOBOS:%s\\n' \"$PWD\"; exit\n",

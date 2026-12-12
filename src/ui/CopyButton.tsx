@@ -1,3 +1,4 @@
+import { t } from "@/state/i18n";
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
 
@@ -20,9 +21,9 @@ export function CopyButton({ text, label, showLabel, onCopy }: { text: string; l
     <span className="copy">
       <button type="button" className="viewer-btn" aria-label={label} data-copied={state === "Copied" || undefined} onClick={() => void copy()}>
         {state === "Copied" ? <Check size={14} /> : <Copy size={14} />}
-        {showLabel && (state || "Copy")}
+        {showLabel && t(state || "Copy")}
       </button>
-      <span className={showLabel ? "sr-only" : "copy-tip"} role="status">{state}</span>
+      <span className={showLabel ? "sr-only" : "copy-tip"} role="status">{state && t(state)}</span>
     </span>
   );
 }

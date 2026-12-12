@@ -1,6 +1,7 @@
 // AI Reasoning — Kokonut UI (https://github.com/kokonut-labs/kokonutui). MIT License, Copyright (c) 2025 kokonutUI.
 "use client";
 
+import { t } from "@/state/i18n";
 import { ChevronRight, FileText, Search } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { useEffect, useId, useRef, useState } from "react";
@@ -110,7 +111,7 @@ export default function AIReasoning({ steps: stepsProp, streaming: streamingProp
   const visibleSteps = activity && streaming ? steps.slice(-5) : steps;
   const searches = steps.filter((s) => s.kind === "search" || s.kind === "read").length;
   const secs = seconds === undefined ? undefined : Math.max(1, Math.round(seconds));
-  const summary = activity ? (secs === undefined ? "Activity" : `Activity · ${secs}s`) : (secs === undefined ? "Thought" : `Thought for ${secs}s`);
+  const summary = activity ? (secs === undefined ? t("Activity") : t("Activity · {0}s", secs)) : (secs === undefined ? t("Thought") : t("Thought for {0}s", secs));
   return <MotionConfig reducedMotion="user">
     <div className={cn("kokonut-reasoning flex w-full max-w-md flex-col gap-4", className)} data-state={streaming ? "streaming" : "done"}>
       {shownPrompt ? <p className="max-w-[85%] self-end text-pretty rounded-2xl rounded-br-md bg-zinc-100 px-3.5 py-2 text-[14px] text-zinc-800 leading-snug dark:bg-zinc-800 dark:text-zinc-100">{shownPrompt}</p> : null}
@@ -123,16 +124,16 @@ export default function AIReasoning({ steps: stepsProp, streaming: streamingProp
         </AnimatePresence>
       </div>
       <AnimatePresence>{answered && shownAnswer ? <motion.div animate={{ opacity: 1, filter: "blur(0px)", transform: "translateY(0px)" }} className="text-pretty text-[15px] text-zinc-800 leading-7 dark:text-zinc-200" initial={doneAtMount ? false : { opacity: 0, filter: "blur(4px)", transform: "translateY(4px)" }} transition={{ duration: 0.4, ease: EASE_OUT, delay: 0.1 }}>{shownAnswer}</motion.div> : null}</AnimatePresence>
-      <p aria-live="polite" className="sr-only">{streaming ? (activity ? "Working" : "Thinking") : summary}</p>
+      <p aria-live="polite" className="sr-only">{streaming ? (activity ? t("Working") : t("Thinking")) : summary}</p>
     </div>
   </MotionConfig>;
 }
 function Header({ bodyId, open, streaming, seconds, summary, lookups, onToggle, activity }: { bodyId: string; open: boolean; streaming: boolean; seconds?: number; summary: string; lookups: number; onToggle: () => void; activity: boolean }) {
   return <button aria-controls={bodyId} aria-expanded={open} className="group flex h-7 items-center gap-2 rounded-md text-[13px] outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--accent)]" disabled={streaming} onClick={onToggle} type="button">
     <Glyph streaming={streaming} />
-    <AnimatePresence initial={false} mode="popLayout"><motion.span animate={{ opacity: 1, transform: "translateY(0px)", filter: "blur(0px)" }} className={cn("font-medium transition-colors duration-150", streaming ? "text-zinc-900 dark:text-zinc-100" : "text-zinc-600 group-hover:text-zinc-900 dark:text-zinc-400 dark:group-hover:text-zinc-100")} exit={{ opacity: 0, transform: "translateY(-4px)", filter: "blur(2px)" }} initial={{ opacity: 0, transform: "translateY(4px)", filter: "blur(2px)" }} key={streaming ? "thinking" : "thought"} transition={{ duration: 0.2, ease: EASE_OUT }}>{streaming ? <Shimmer>{activity ? "Working" : "Thinking"}</Shimmer> : summary}</motion.span></AnimatePresence>
-    {streaming && seconds !== undefined ? <span className="font-mono text-[11.5px] text-zinc-400 tabular-nums dark:text-zinc-500">{Math.floor(seconds)}s</span> : null}
-    {!streaming && lookups > 0 ? <span className="text-zinc-400 dark:text-zinc-500">· {lookups} {lookups === 1 ? "lookup" : "lookups"}</span> : null}
+    <AnimatePresence initial={false} mode="popLayout"><motion.span animate={{ opacity: 1, transform: "translateY(0px)", filter: "blur(0px)" }} className={cn("font-medium transition-colors duration-150", streaming ? "text-zinc-900 dark:text-zinc-100" : "text-zinc-600 group-hover:text-zinc-900 dark:text-zinc-400 dark:group-hover:text-zinc-100")} exit={{ opacity: 0, transform: "translateY(-4px)", filter: "blur(2px)" }} initial={{ opacity: 0, transform: "translateY(4px)", filter: "blur(2px)" }} key={streaming ? "thinking" : "thought"} transition={{ duration: 0.2, ease: EASE_OUT }}>{streaming ? <Shimmer>{activity ? t("Working") : t("Thinking")}</Shimmer> : summary}</motion.span></AnimatePresence>
+    {streaming && seconds !== undefined ? <span className="font-mono text-[11.5px] text-zinc-400 tabular-nums dark:text-zinc-500">{t("{0}s", Math.floor(seconds))}</span> : null}
+    {!streaming && lookups > 0 ? <span className="text-zinc-400 dark:text-zinc-500">· {t(lookups === 1 ? "{0} lookup" : "{0} lookups", lookups)}</span> : null}
     {streaming ? null : <ChevronRight aria-hidden="true" className={cn("size-3.5 text-zinc-400 transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] dark:text-zinc-500", open && "rotate-90")} />}
   </button>;
 }
@@ -178,7 +179,7 @@ function Step({ step, live, isLast, still }: { step: ReasoningStep; live: boolea
     {isLast ? null : <motion.span animate={{ transform: "scaleY(1)" }} aria-hidden="true" className="absolute top-[22px] bottom-0 left-[9.5px] w-px origin-top bg-gradient-to-b from-zinc-200 to-zinc-200/40 dark:from-zinc-700 dark:to-zinc-700/30" initial={still ? false : { transform: "scaleY(0)" }} transition={{ duration: 0.35, ease: EASE_OUT }} />}
     <StepNode kind={step.kind} live={live} />
     <div className="min-w-0 flex-1 pt-[2px]">
-      {step.kind === "thought" ? <p className={cn("text-pretty text-[13.5px] leading-[22px] transition-colors duration-500", live ? "text-zinc-700 dark:text-zinc-300" : "text-zinc-500 dark:text-zinc-400")}>{step.text}</p> : <p className="flex min-w-0 items-baseline gap-2 text-[13px] leading-[22px]"><span className={cn("shrink-0 transition-colors duration-300", live ? "text-zinc-900 dark:text-zinc-100" : "text-zinc-600 dark:text-zinc-400")}>{VERBS[step.kind][live ? 1 : 0]}</span><span className={cn("min-w-0 truncate", live ? "text-zinc-500 dark:text-zinc-400" : "text-zinc-400 dark:text-zinc-500")}>{live ? <Shimmer>{step.text}</Shimmer> : step.text}</span></p>}
+      {step.kind === "thought" ? <p className={cn("text-pretty text-[13.5px] leading-[22px] transition-colors duration-500", live ? "text-zinc-700 dark:text-zinc-300" : "text-zinc-500 dark:text-zinc-400")}>{step.text}</p> : <p className="flex min-w-0 items-baseline gap-2 text-[13px] leading-[22px]"><span className={cn("shrink-0 transition-colors duration-300", live ? "text-zinc-900 dark:text-zinc-100" : "text-zinc-600 dark:text-zinc-400")}>{t(VERBS[step.kind][live ? 1 : 0])}</span><span className={cn("min-w-0 truncate", live ? "text-zinc-500 dark:text-zinc-400" : "text-zinc-400 dark:text-zinc-500")}>{live ? <Shimmer>{step.text}</Shimmer> : step.text}</span></p>}
       {step.sources && step.sources.length > 0 && !live ? <SourceChips sources={step.sources} still={still} /> : null}
     </div>
   </motion.li>;

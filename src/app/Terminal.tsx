@@ -1,3 +1,4 @@
+import { t } from "@/state/i18n";
 import { useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -7,7 +8,7 @@ import { closeTerminal, readTerminal, resizeTerminal, startTerminal, writeTermin
 import { Icon } from "../ui/Icon";
 import { loadPrefs } from "../state/prefs";
 
-export default function TerminalPane({ project, close }: { project: string; close: () => void }) {
+export default function TerminalPane({ project, close, doctor = false }: { project: string; doctor?: boolean; close: () => void }) {
   const host = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState("Starting…");
 
@@ -56,7 +57,7 @@ export default function TerminalPane({ project, close }: { project: string; clos
     });
 
     void (async () => {
-      const session = await startTerminal(project, terminal.cols, terminal.rows, prefs.shell);
+      const session = await startTerminal(project, terminal.cols, terminal.rows, prefs.shell, doctor);
       if (!active) { await closeTerminal(session); return; }
       id = session;
       await resizeTerminal(session, terminal.cols, terminal.rows);
@@ -73,7 +74,7 @@ export default function TerminalPane({ project, close }: { project: string; clos
           }));
         }
       }
-      if (active) setStatus("Shell exited");
+      if (active) setStatus(doctor ? "Diagnostic finished" : "Shell exited");
       if (id === session) { id = undefined; await closeTerminal(session); }
     })().catch(fail);
 
@@ -87,18 +88,18 @@ export default function TerminalPane({ project, close }: { project: string; clos
       resize.dispose();
       terminal.dispose();
     };
-  }, [project]);
+  }, [project, doctor]);
 
   return (
     <>
       <div className="panel-head">
-        <div role="tablist" aria-label="Terminal sessions" style={{ display: "flex", alignItems: "center", gap: 4, minWidth: 0 }}>
+        <div role="tablist" aria-label={t("Terminal sessions")} style={{ display: "flex", alignItems: "center", gap: 4, minWidth: 0 }}>
           <button role="tab" aria-selected="true" type="button" className="btn" style={{ height: 26, padding: "0 10px", background: "var(--bg)", color: "var(--text-primary)", borderColor: "var(--border)" }}>
             <Icon name="terminal" size={14} /><span className="font-mono" style={{ fontSize: 12 }}>{project.slice(project.lastIndexOf("/") + 1)}</span>
           </button>
-          {status && <span className="editor-terminal-status" role="status">{status}</span>}
+          {status && <span className="editor-terminal-status" role="status">{t(status)}</span>}
         </div>
-        <button className="btn btn-ghost btn-icon" style={{ width: 26, height: 26 }} type="button" aria-label="Close terminal" onClick={close}><Icon name="x" size={14} /></button>
+        <button className="btn btn-ghost btn-icon" style={{ width: 26, height: 26 }} type="button" aria-label={t("Close terminal")} onClick={close}><Icon name="x" size={14} /></button>
       </div>
       <div className="terminal-screen" ref={host} />
     </>

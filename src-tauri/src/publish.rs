@@ -157,43 +157,31 @@ impl Publish {
             .map(|entry| &entry[3..])
     }
 
-    fn preview(&self, message: Option<&str>) -> String {
+    fn preview(&self, message: Option<&str>, lang: &str) -> String {
+        let [repo, branch, destination, local, staged, changed, publish, commit, label, more, push] = match lang {
+            "es-MX" | "es-ES" => ["Repositorio", "Rama", "Destino", "Solo local", "Archivos preparados", "Archivos modificados", "Crear el commit y subir la rama.", "Crear un commit local sin subirlo.", "Mensaje del commit", "más", "Subir el commit actual y los pendientes de esta rama."],
+            "zh-CN" => ["仓库", "分支", "目标", "仅本地", "已暂存文件", "已更改文件", "提交并推送分支。", "仅在本地提交，不推送。", "提交信息", "个未显示", "推送当前提交及此分支上尚未推送的提交。"],
+            "hi-IN" => ["रिपॉज़िटरी", "ब्रांच", "गंतव्य", "सिर्फ़ स्थानीय", "स्टेज की गई फ़ाइलें", "बदली गई फ़ाइलें", "कमिट बनाकर ब्रांच पुश करें।", "बिना पुश किए स्थानीय कमिट बनाएँ।", "कमिट संदेश", "और", "इस ब्रांच के मौजूदा और बाकी अप्रकाशित कमिट पुश करें।"],
+            "ar" => ["المستودع", "الفرع", "الوجهة", "محلي فقط", "الملفات المجهزة", "الملفات المعدلة", "إنشاء التزام ورفع الفرع.", "إنشاء التزام محلي دون رفعه.", "رسالة الالتزام", "أخرى", "رفع الالتزام الحالي وكل الالتزامات التي لم تُرفع من هذا الفرع."],
+            _ => ["Repository", "Branch", "Destination", "Local only", "Staged files", "Changed files", "Commit and push this branch.", "Commit locally without pushing.", "Commit message", "more", "Push the current commit and any unpublished commits on this branch."],
+        };
         let files = self.files().collect::<Vec<_>>();
         let changes = if let Some(message) = message.filter(|_| !files.is_empty()) {
-            let scope = if self.has_staged() {
-                "staged files"
-            } else {
-                "changed files"
-            };
-            let mut shown = files
-                .iter()
-                .take(20)
+            let scope = if self.has_staged() { staged } else { changed };
+            let mut shown = files.iter().take(20)
                 .map(|file| String::from_utf8_lossy(file).escape_debug().to_string())
-                .collect::<Vec<_>>()
-                .join("\n");
+                .collect::<Vec<_>>().join("\n");
             if files.len() > 20 {
-                shown.push_str(&format!("\n… and {} more", files.len() - 20));
+                shown.push_str(&format!("\n… {} {more}", files.len() - 20));
             }
-            let action = if self.target.is_some() {
-                "and push the branch"
-            } else {
-                "locally without pushing"
-            };
-            format!(
-                "Commit {} {scope} {action}.\n\nCommit message: {message}\n\n{shown}",
-                files.len()
-            )
-        } else {
-            "Push the current commit and any unpublished commits on this branch.".to_owned()
-        };
+            let action = if self.target.is_some() { publish } else { commit };
+            format!("{action}\n{scope}: {}\n\n{label}: {message}\n\n{shown}", files.len())
+        } else { push.to_owned() };
         format!(
-            "Repository: {}\nBranch: {}\nDestination: {}\n\n{changes}",
+            "{repo}: {}\n{branch}: {}\n{destination}: {}\n\n{changes}",
             self.root,
             self.branch.trim_start_matches("refs/heads/"),
-            self.target
-                .as_ref()
-                .map(PushTarget::label)
-                .unwrap_or_else(|| "Local only".into())
+            self.target.as_ref().map(PushTarget::label).unwrap_or_else(|| local.into())
         )
     }
 
@@ -296,6 +284,7 @@ pub async fn git_commit_push(
     path: String,
     message: Option<String>,
     push: bool,
+    language: String,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let _publishing = PUBLISHING
@@ -317,17 +306,20 @@ pub async fn git_commit_push(
         if message.is_none() && publish.head.is_none() {
             return Err("Create a commit before pushing.".into());
         }
+        let [publish_title, commit_title, publish_btn, commit_btn, cancel] = match language.as_str() {
+            "es-MX" | "es-ES" => ["Publicar cambios en Git", "Crear commit local", "Publicar", "Crear commit", "Cancelar"],
+            "zh-CN" => ["发布 Git 更改", "创建本地提交", "发布", "提交", "取消"],
+            "hi-IN" => ["Git बदलाव प्रकाशित करें", "स्थानीय कमिट बनाएँ", "प्रकाशित करें", "कमिट करें", "रद्द करें"],
+            "ar" => ["نشر تغييرات Git", "إنشاء التزام محلي", "نشر", "إنشاء التزام", "إلغاء"],
+            _ => ["Publish Git changes", "Create local commit", "Publish", "Commit", "Cancel"],
+        };
         let approved = app
             .dialog()
-            .message(publish.preview(message))
-            .title(if push {
-                "Publish Git changes"
-            } else {
-                "Create local commit"
-            })
+            .message(publish.preview(message, &language))
+            .title(if push { publish_title } else { commit_title })
             .buttons(MessageDialogButtons::OkCancelCustom(
-                if push { "Publish" } else { "Commit" }.into(),
-                "Cancel".into(),
+                if push { publish_btn } else { commit_btn }.into(),
+                cancel.into(),
             ))
             .blocking_show();
         if approved {
@@ -363,7 +355,7 @@ mod tests {
         fs::write(repo.join("first file"), "local").unwrap();
         let local_only = Publish::read(local, false).unwrap();
         assert!(local_only
-            .preview(Some("Local commit"))
+            .preview(Some("Local commit"),"en-US")
             .contains("without pushing"));
         let saved = local_only.execute(Some("Local commit")).unwrap();
         assert!(saved.contains(&line(local, &["rev-parse", "HEAD"]).unwrap()));
@@ -376,7 +368,7 @@ mod tests {
         git(local, &["config", "branch.work.merge", "refs/heads/review"]).unwrap();
         fs::write(repo.join("first file"), "first").unwrap();
         let plan = Publish::read(local, true).unwrap();
-        assert!(plan.preview(Some("Initial commit")).contains("first file"));
+        assert!(plan.preview(Some("Initial commit"),"en-US").contains("first file"));
         let late = repo.join("added after review");
         fs::write(&late, "do not publish automatically").unwrap();
         assert!(plan
@@ -412,7 +404,7 @@ mod tests {
         fs::write(&reject, "#!/bin/sh\nexit 1\n").unwrap();
         fs::set_permissions(&reject, fs::Permissions::from_mode(0o700)).unwrap();
         let plan = Publish::read(local, true).unwrap();
-        assert!(!plan.preview(Some("Second commit")).contains("unrelated"));
+        assert!(!plan.preview(Some("Second commit"),"en-US").contains("unrelated"));
         let error = plan.execute(Some("Second commit")).unwrap_err();
         assert!(
             error.contains("Created commit") && error.contains("/push"),

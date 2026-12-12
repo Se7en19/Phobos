@@ -6,6 +6,7 @@ mod editor;
 mod graph;
 mod hooks;
 mod mcp;
+mod personal_skills;
 mod plugins;
 mod providers;
 mod publish;
@@ -37,6 +38,11 @@ pub fn run() {
             agent::start_turn,
             agent::stop_turn,
             agent::project_config,
+            mcp::validate_personal_mcp,
+            mcp::personal_defaults,
+            personal_skills::import_personal_skill,
+            personal_skills::list_personal_skills,
+            personal_skills::set_personal_skill,
             editor::editor_list,
             editor::editor_search,
             editor::editor_read,

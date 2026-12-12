@@ -1,3 +1,4 @@
+import { t } from "@/state/i18n";
 // Estado de un chat y reducer de los eventos que emite el núcleo Rust (agent.rs).
 import { providerNames, type AgentAccess, type ProviderId } from "../ipc";
 
@@ -10,7 +11,7 @@ export type AgentEvent =
 
 export type Tool = { name: string; summary: string; thought?: boolean };
 export type Msg =
-  /** text guarda los marcadores [Pasted text #n +k lines]; pasted, su contenido. files e images son rutas. */
+  /** text guarda los marcadores [ #n +k]; pasted, su contenido. files e images son rutas. */
   | { role: "user"; text: string; images?: string[]; files?: string[]; pasted?: Record<string, string> }
   | { role: "assistant"; provider: ProviderId; text: string; tools: Tool[]; status: "streaming" | "done" | "error"; local?: "git"; error?: string; costUsd?: number; durationMs?: number };
 
@@ -34,11 +35,11 @@ export function projectChats(chats: Record<string, ChatState>, project: string) 
 
 export function chatTitle(chat: ChatState) {
   const first = chat.messages.find((message) => message.role === "user");
-  return first?.text.replace(/\s+/g, " ").trim().slice(0, 70) || "New chat";
+  return first?.text.replace(/\s+/g, " ").trim().slice(0, 70) || t("New chat");
 }
 
 export function expandPastedText(text: string, pasted: Record<string, string>) {
-  return text.replace(/\[Pasted text #\d+ \+\d+ lines\]/g, (marker) => pasted[marker] ?? marker);
+  return text.replace(/\[(?:Pasted text #|#)\d+ \+\d+(?: lines)?\]/g, (marker) => pasted[marker] ?? marker);
 }
 
 export function preservesPastedMarkers(before: string, after: string, pasted: Record<string, string>) {
@@ -130,7 +131,7 @@ export function restoreChats(raw: unknown): Record<string, ChatState> {
   if (!raw || typeof raw !== "object") return out;
   for (const [key, c] of Object.entries(raw as Record<string, ChatState>)) {
     if (!Array.isArray(c?.messages)) continue;
-    const messages = c.messages.map((m): Msg => m.role === "assistant" && m.status === "streaming" ? { ...m, status: "error", error: "Interrupted when Phobos closed" }
+    const messages = c.messages.map((m): Msg => m.role === "assistant" && m.status === "streaming" ? { ...m, status: "error", error: t("Interrupted when Phobos closed") }
       // Chats de antes guardaban solo cuántas imágenes había, no sus rutas.
       : m.role === "user" && m.images !== undefined && !Array.isArray(m.images) ? { ...m, images: undefined } : m);
     const followUps = Array.isArray(c.followUps) ? c.followUps.flatMap((item) => {

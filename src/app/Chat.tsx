@@ -1,3 +1,4 @@
+import { locale, t, translateError } from "@/state/i18n";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../ui/Icon";
 import { usePrefs } from "../state/prefs";
@@ -11,7 +12,7 @@ import AIReasoning from "../components/ui/kokonut-ai-reasoning";
 import StreamingMessage from "@/components/ui/streaming-message";
 import { UserMessage } from "./Attachments";
 
-export function NoProject({ recent, user, open, openRecent, title = "No project open" }: { recent: Project[]; user: string; open: () => void; openRecent: (p: Project) => void; title?: string }) {
+export function NoProject({ recent, user, open, openRecent, title = t("No project open") }: { recent: Project[]; user: string; open: () => void; openRecent: (p: Project) => void; title?: string }) {
   return (
     <main className="scroll-area" style={{ padding: "48px 24px", display: "flex", alignItems: "center", justifyContent: "center" }}>
       <div style={{ maxWidth: 520, width: "100%", display: "flex", flexDirection: "column", gap: 20 }}>
@@ -19,13 +20,13 @@ export function NoProject({ recent, user, open, openRecent, title = "No project 
           <div className="empty-state-icon"><Icon name="folder-open" /></div>
           <div>
             <h1 style={{ margin: "0 0 4px", fontSize: 16, fontWeight: 600 }}>{title}</h1>
-            <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>Open a local repository to assign tasks and run coding agents.</p>
+            <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>{t("Open a local repository to assign tasks and run coding agents.")}</p>
           </div>
-          <button type="button" className="btn btn-primary" onClick={open}>Open a project</button>
+          <button type="button" className="btn btn-primary" onClick={open}>{t("Open a project")}</button>
         </div>
         {recent.length > 0 && (
           <section className="card" style={{ overflow: "hidden" }}>
-            <div style={{ padding: "10px 16px", borderBottom: "1px solid var(--border)", fontSize: 12, fontWeight: 500, color: "var(--text-muted)" }}>Recent projects</div>
+            <div style={{ padding: "10px 16px", borderBottom: "1px solid var(--border)", fontSize: 12, fontWeight: 500, color: "var(--text-muted)" }}>{t("Recent projects")}</div>
             {recent.map((p) => (
               <a key={p.path} href="#" className="recent-row" onClick={(e) => { e.preventDefault(); openRecent(p); }}>
                 <div>
@@ -42,7 +43,7 @@ export function NoProject({ recent, user, open, openRecent, title = "No project 
   );
 }
 
-const fmtSecs = (ms?: number) => (ms === undefined ? "" : `${(ms / 1000).toFixed(1)}s`);
+const fmtSecs = (ms?: number) => (ms === undefined ? "" : t("{0}s", (ms / 1000).toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })));
 
 function Assistant({ m, onRetry }: { m: Extract<Msg, { role: "assistant" }>; onRetry?: () => void }) {
   return (
@@ -60,11 +61,11 @@ function Assistant({ m, onRetry }: { m: Extract<Msg, { role: "assistant" }>; onR
           <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
             <span style={{ flexShrink: 0, marginTop: 2 }}><Icon name="alert-circle" /></span>
             <div>
-              <div style={{ fontWeight: 500 }}>Turn failed</div>
-              <div style={{ fontSize: 12, marginTop: 2, overflowWrap: "anywhere" }}>{m.error}</div>
+              <div style={{ fontWeight: 500 }}>{t("Turn failed")}</div>
+              <div style={{ fontSize: 12, marginTop: 2, overflowWrap: "anywhere" }}>{m.error && translateError(m.error)}</div>
             </div>
           </div>
-          {onRetry && <button type="button" className="btn btn-primary" style={{ height: 28, padding: "0 10px", flexShrink: 0 }} onClick={onRetry}>Retry</button>}
+          {onRetry && <button type="button" className="btn btn-primary" style={{ height: 28, padding: "0 10px", flexShrink: 0 }} onClick={onRetry}>{t("Retry")}</button>}
         </div>
       )}
     </div>
@@ -95,10 +96,10 @@ function Conversation({ agent, access }: { agent: Agent; access: AgentAccess }) 
 export function Chat(p: { project: Project | null; recent: Project[]; user: string; providers: ProviderStatus[] | null; agent: Agent; open: () => void; openRecent: (p: Project) => void; openSettings: (page: string) => void; access: AccessModes; setAccess: (provider: keyof AccessModes, value: AgentAccess) => void }) {
   const prefs = usePrefs();
   // Una frase por chat nuevo: se elige al montar el estado vacío y no cambia mientras se escribe.
-  const [phrase, setPhrase] = useState(() => greet(prefs.profileName.trim() || p.user, undefined, undefined, p.project?.name));
+  const [seed, setSeed] = useState(Math.random);
   const empty = p.agent.chat.messages.length === 0;
   const wasEmpty = useRef(empty);
-  useEffect(() => { if (empty && !wasEmpty.current) setPhrase(greet(prefs.profileName.trim() || p.user, undefined, undefined, p.project?.name)); wasEmpty.current = empty; }, [empty, prefs.profileName, p.user, p.project?.name]);
+  useEffect(() => { if (empty && !wasEmpty.current) setSeed(Math.random()); wasEmpty.current = empty; }, [empty]);
   if (!p.project) return <NoProject recent={p.recent} user={p.user} open={p.open} openRecent={p.openRecent} />;
   const composer = <Composer project={p.project} recent={p.recent} user={p.user} openProject={p.openRecent} pickFolder={p.open} providers={p.providers} agent={p.agent} access={p.access} setAccess={p.setAccess} openSettings={p.openSettings} />;
   const lastProvider = p.agent.chat.lastTurn?.provider;
@@ -109,7 +110,7 @@ export function Chat(p: { project: Project | null; recent: Project[]; user: stri
     <main className="scroll-area chat-hero">
       <div className="chat-hero-top">
         <div className="chat-hero-mark"><Mark size={40} /></div>
-        <h1>{phrase}</h1>
+        <h1>{greet(prefs.profileName.trim() || p.user, undefined, () => seed, p.project.name)}</h1>
       </div>
       {composer}
       <div className="chat-hero-bottom" />

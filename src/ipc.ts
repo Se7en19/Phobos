@@ -1,5 +1,10 @@
 // Comandos del núcleo Rust (src-tauri/src/providers.rs).
-import { invoke } from "@tauri-apps/api/core";
+import { invoke as nativeInvoke } from "@tauri-apps/api/core";
+import { gitResult, locale, translateError } from "./state/i18n";
+
+function invoke<T>(...args: Parameters<typeof nativeInvoke>): Promise<T> {
+  return nativeInvoke<T>(...args).catch(error => { throw translateError(error); });
+}
 
 export type ProviderStatus = {
   id: "codex" | "claude" | "opencode" | "command";
@@ -22,7 +27,7 @@ export type GitBranch = { name: string; ahead: number | null };
 export const gitBranch = (path: string) => invoke<GitBranch | null>("git_branch", { path });
 export const gitBranches = (path: string) => invoke<{ local: string[]; remote: string[] }>("git_branches", { path });
 export const gitCheckout = (path: string, branch: string) => invoke<void>("git_checkout", { path, branch });
-export const gitCommitPush = (path: string, message: string | null, push: boolean) => invoke<string>("git_commit_push", { path, message, push });
+export const gitCommitPush = (path: string, message: string | null, push: boolean) => invoke<string>("git_commit_push", { path, message, push, language: locale() }).then(gitResult);
 export const localUser = () => invoke<string>("local_user");
 
 export type ModelOption = { provider: ProviderId; vendor: string; id: string; label: string };
@@ -32,7 +37,7 @@ export const providerUsage = (provider: ProviderId) => invoke<unknown>("provider
 export const providerColor = (id: ProviderId) => `var(--provider-${id})`;
 export const isReady = (p: ProviderStatus) => !!p.binary && p.chat_supported && p.signed_in !== false;
 
-export const startTurn = (a: { turnId: string; projectPath: string; provider: ProviderId; prompt: string; sessionId?: string; model?: string; effort?: string; access: AgentAccess; trustedFingerprint?: string; skill?: string; graphAfterTurn: boolean; boardTask?: boolean; images?: string[] }) =>
+export const startTurn = (a: { turnId: string; projectPath: string; provider: ProviderId; prompt: string; sessionId?: string; model?: string; effort?: string; access: AgentAccess; trustedFingerprint?: string; skill?: string; personalRules?: string; personalMcp?: string; graphAfterTurn: boolean; boardTask?: boolean; images?: string[] }) =>
   invoke<void>("start_turn", a);
 /** Guarda la imagen pegada en la caché de la app y devuelve su ruta. */
 export const readImage = (path: string) => invoke<ArrayBuffer>("read_image", { path });
@@ -54,9 +59,14 @@ export const readClaudeRules = () => invoke<string>("editor_claude_rules");
 export const sharedSkillsPath = ".phobos/skills";
 export const openSkill = (project: string, name: string) => invoke<DiskDocument>("editor_open_skill", { project, name });
 export const readSkill = (file: string) => invoke<[string, string]>("editor_read_skill", { file });
+export const listPersonalSkills = () => invoke<[string, boolean][]>("list_personal_skills");
+export const setPersonalSkill = (name: string, active: boolean) => invoke<void>("set_personal_skill", { name, active });
+export const importPersonalSkill = (file: string) => invoke<void>("import_personal_skill", { file });
 export const sharedMcpPath = ".phobos/mcp.json";
 export const openMcp = (project: string) => invoke<DiskDocument>("editor_open_mcp", { project });
 export const readClaudeMcp = (project: string, file: string) => invoke<string>("editor_read_claude_mcp", { project, file });
+export const personalDefaults = () => invoke<{ personalRules: string; personalMcp: string } | null>("personal_defaults");
+export const validatePersonalMcp = (text: string) => invoke<void>("validate_personal_mcp", { text });
 export const sharedHooksPath = ".phobos/hooks.json";
 export const openHooks = (project: string) => invoke<DiskDocument>("editor_open_hooks", { project });
 export const readClaudeHooks = () => invoke<string>("editor_claude_hooks");
@@ -67,7 +77,7 @@ export const exportRules = (project: string, filename: "AGENTS.md" | "CLAUDE.md"
   invoke<void>("editor_export_rules", { project, filename, revision });
 export const saveDocument = (project: string, path: string, body: DiskDocument) => invoke<string>("editor_save", { project, path, ...body });
 
-export const startTerminal = (project: string, cols: number, rows: number, shell?: string) => invoke<number>("terminal_start", { project, cols, rows, shell: shell || null });
+export const startTerminal = (project: string, cols: number, rows: number, shell?: string, doctor = false) => invoke<number>("terminal_start", { project, cols, rows, doctor, shell: shell || null });
 export const terminalShells = () => invoke<string[]>("terminal_shells");
 export type AppInfo = { version: string; arch: string; data_dir: string; cache_dir: string };
 export const appInfo = () => invoke<AppInfo>("app_info");

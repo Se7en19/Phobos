@@ -176,3 +176,20 @@ dialog.usage-dialog { width: min(440px, calc(100% - 32px)); }
 .statusbar .status-logs svg + svg { margin-left: 3px; }
 .status-signal { width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); margin-right: 2px; }
 .status-signal[data-connected="true"] { background: var(--success); }
+
+/* El código, las rutas y los controles de tamaño mantienen su orientación física. */
+:root[dir="rtl"] :is(pre, code, kbd, .font-mono, .terminal-screen, .monaco-editor, .editor-workspace, .chat-workspace) {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+:root[dir="rtl"] :is(.chat-workspace > *, .editor-workspace > *) { direction: rtl; }
+:root[dir="rtl"] :is(.terminal-screen, .monaco-editor) { direction: ltr; }
+:root[dir="rtl"] :is(.chat-message, textarea, input[type="text"]) { unicode-bidi: plaintext; }
+:root[dir="rtl"] .app-shell:not(.settings-shell) { flex-direction: row-reverse; }
+:root[dir="rtl"][data-sidebar="right"] .app-shell:not(.settings-shell) { flex-direction: row; }
+:root[dir="rtl"] .sidebar.is-overlay { inset-inline: auto 0; }
+:root[dir="rtl"][data-sidebar="right"] .sidebar.is-overlay { inset-inline: 0 auto; }
+:root[dir="rtl"] :is(.settings-nav, .settings-content) { text-align: start; }
+:root[dir="rtl"] :is(.mcp-table, .hooks-table) :is(td, th) { text-align: start; }
+:root:not(:lang(en)) .settings-content .btn { height: auto; min-height: 32px; white-space: normal; }
+:root:not(:lang(en)) .settings-content .segmented { flex-wrap: wrap; }

@@ -1,3 +1,4 @@
+import { t } from "@/state/i18n";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { listFiles, readDocument, saveDocument, type FileEntry } from "../ipc";
 import { markSaved, type Workspace } from "../state/editor";
@@ -42,8 +43,8 @@ function Directory({ directory, level, ...tree }: TreeProps & { directory: strin
     return () => { current = false; };
   }, [tree.project, directory, tree.refresh]);
   if (error) return <p className="editor-tree-message" role="alert">{error}</p>;
-  if (!entries) return <p className="editor-tree-message" role="status">Loading files…</p>;
-  if (entries.length === 0) return <p className="editor-tree-message">Empty folder</p>;
+  if (!entries) return <p className="editor-tree-message" role="status">{t("Loading files…")}</p>;
+  if (entries.length === 0) return <p className="editor-tree-message">{t("Empty folder")}</p>;
   return (
     <ul className="editor-tree-list">
       {entries.map((entry) => {
@@ -71,37 +72,37 @@ function FileChat({ chat, file, provider, ask, stop, close, removeFollowUp, resu
   const canSend = !!text && !(busy && git);
   const send = () => { if (canSend) { ask(file && !local ? `About ${file}:\n${text}` : text); setDraft(""); } };
   return (
-    <ResizablePanel label="File agent assistant" className="agent-panel" edge="left" min={250} max={520}>
+    <ResizablePanel label={t("File agent assistant")} className="agent-panel" edge="left" min={250} max={520}>
       <div className="panel-head">
         <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
           <span className="dot-6" style={{ background: providerColor(provider) }} />
           <span style={{ color: "var(--text-primary)" }}>{providerNames[provider]}</span>
-          <span style={{ fontSize: 12, color: "var(--text-muted)" }}>File chat</span>
+          <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{t("File chat")}</span>
         </div>
-        <button type="button" aria-label="Collapse agent panel" className="btn btn-ghost btn-icon" style={{ width: 26, height: 26 }} onClick={close}><Icon name="x" size={14} /></button>
+        <button type="button" aria-label={t("Collapse agent panel")} className="btn btn-ghost btn-icon" style={{ width: 26, height: 26 }} onClick={close}><Icon name="x" size={14} /></button>
       </div>
       <div className="scroll-area" style={{ padding: 12, display: "flex", flexDirection: "column", gap: 12 }}>
         {file && (
           <div style={{ padding: "6px 10px", borderRadius: "var(--radius-control)", background: "var(--surface-low)", border: "1px solid var(--border)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
             <span className="font-mono" style={{ fontSize: 12, color: "var(--text-secondary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{file}</span>
-            <span style={{ fontSize: 11, color: "var(--text-muted)" }}>Attached</span>
+            <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{t("Attached")}</span>
           </div>
         )}
         {chat.messages.slice(-8).map((m, i) => m.role === "user" ? (
           <div key={i} style={{ padding: "10px 12px", borderRadius: "var(--radius-card)", background: "var(--surface-high)", border: "1px solid var(--border)", fontSize: 13, lineHeight: "18px", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{m.text.replace(/^About [^\n]*:\n/, "")}</div>
         ) : (
           <div key={i} style={{ fontSize: 13, lineHeight: "20px", color: m.status === "error" ? "var(--on-error-subtle)" : "var(--text-secondary)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-            {m.text || (m.status === "streaming" ? "Thinking…" : m.error)}
+            {m.text || (m.status === "streaming" ? t("Thinking…") : m.error)}
           </div>
         ))}
       </div>
       <form style={{ padding: 12, borderTop: "1px solid var(--border)" }} onSubmit={(e) => { e.preventDefault(); send(); }}>
         <FollowUps chat={chat} remove={removeFollowUp} resume={resumeFollowUps} />
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 6px 6px 14px", borderRadius: "var(--radius-card)", background: "var(--surface-low)", border: "1px solid var(--border)" }}>
-          <input aria-label="Ask about this file" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={file ? `Ask about ${basename(file)}…` : "Ask about this project…"}
+          <input aria-label={t("Ask about this file")} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={file ? t("Ask about {0}…", basename(file)) : t("Ask about this project…")}
             style={{ flex: 1, minWidth: 0, border: 0, background: "transparent", color: "var(--text-primary)", font: "inherit", fontSize: 13, outline: "none" }} />
-          {busy && <button type="button" className="btn btn-secondary btn-icon" aria-label="Stop" disabled={publishingGit(chat)} onClick={stop}><Icon name="square" size={14} /></button>}
-          <button type="submit" className="btn btn-primary btn-icon" aria-label={busy && !local ? "Queue message" : "Send"} style={{ borderRadius: 9999 }} disabled={!canSend}><Icon name="arrow-up" size={14} /></button>
+          {busy && <button type="button" className="btn btn-secondary btn-icon" aria-label={t("Stop")} disabled={publishingGit(chat)} onClick={stop}><Icon name="square" size={14} /></button>}
+          <button type="submit" className="btn btn-primary btn-icon" aria-label={busy && !local ? t("Queue message") : t("Send")} style={{ borderRadius: 9999 }} disabled={!canSend}><Icon name="arrow-up" size={14} /></button>
         </div>
       </form>
     </ResizablePanel>
@@ -118,19 +119,19 @@ function Welcome({ project, recent, user, openProject, openRecent, openFile, goC
         <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
           <Mark size={36} />
           <div>
-            <h1 style={{ margin: 0, fontSize: 24, lineHeight: "30px", fontWeight: 600, letterSpacing: "-0.02em" }}>Phobos Editor</h1>
-            <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>Lightweight code workspace with integrated multi-agent terminals</p>
+            <h1 style={{ margin: 0, fontSize: 24, lineHeight: "30px", fontWeight: 600, letterSpacing: "-0.02em" }}>{t("Phobos Editor")}</h1>
+            <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>{t("Lightweight code workspace with integrated multi-agent terminals")}</p>
           </div>
         </div>
         <div className="settings-grid-2" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 32 }}>
           <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <h2 style={faded}>Start</h2>
-            {openFile && <button type="button" className="welcome-row" style={{ justifyContent: "flex-start" }} onClick={openFile}><Icon name="file-code" /><span>Open file…</span></button>}
-            <button type="button" className="welcome-row" style={{ justifyContent: "flex-start" }} onClick={openProject}><Icon name="folder-open" /><span>Open folder…</span></button>
+            <h2 style={faded}>{t("Start")}</h2>
+            {openFile && <button type="button" className="welcome-row" style={{ justifyContent: "flex-start" }} onClick={openFile}><Icon name="file-code" /><span>{t("Open file…")}</span></button>}
+            <button type="button" className="welcome-row" style={{ justifyContent: "flex-start" }} onClick={openProject}><Icon name="folder-open" /><span>{t("Open folder…")}</span></button>
           </section>
           <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <h2 style={faded}>Recent</h2>
-            {recent.length === 0 ? <span style={{ fontSize: 13, color: "var(--text-muted)", padding: "0 10px" }}>No projects yet</span> : recent.slice(0, 5).map((p) => (
+            <h2 style={faded}>{t("Recent")}</h2>
+            {recent.length === 0 ? <span style={{ fontSize: 13, color: "var(--text-muted)", padding: "0 10px" }}>{t("No projects yet")}</span> : recent.slice(0, 5).map((p) => (
               <button key={p.path} type="button" className="welcome-row" disabled={p.path === project?.path} onClick={() => openRecent(p)}>
                 <span style={{ fontWeight: 500 }}>{p.name}</span>
                 <span className="font-mono" style={{ fontSize: 12, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{tildePath(p.path, user)}</span>
@@ -140,12 +141,12 @@ function Welcome({ project, recent, user, openProject, openRecent, openFile, goC
         </div>
         <section className="settings-grid-2" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, paddingTop: 24, borderTop: "1px solid var(--border)" }}>
           <div className="card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 6 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}><Icon name="file-code" /><h3 style={{ margin: 0, fontSize: 14, fontWeight: 500 }}>Editor window</h3></div>
-            <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>Open code editor, file explorer, and integrated agent terminal.</p>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}><Icon name="file-code" /><h3 style={{ margin: 0, fontSize: 14, fontWeight: 500 }}>{t("Editor window")}</h3></div>
+            <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>{t("Open code editor, file explorer, and integrated agent terminal.")}</p>
           </div>
           <button type="button" className="card action-card" style={{ flexDirection: "column", gap: 6 }} onClick={goChat}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}><Icon name="bot" /><h3 style={{ margin: 0, fontSize: 14, fontWeight: 500 }}>Agents window</h3></div>
-            <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>Switch to multi-provider chat and parallel sub-agent orchestration.</p>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}><Icon name="bot" /><h3 style={{ margin: 0, fontSize: 14, fontWeight: 500 }}>{t("Agents window")}</h3></div>
+            <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>{t("Switch to multi-provider chat and parallel sub-agent orchestration.")}</p>
           </button>
         </section>
       </div>
@@ -205,14 +206,14 @@ export default function Editor({ project, workspace, update, openProject, recent
     try {
       const revision = await saveDocument(path, current.path, { text: current.text, revision: current.revision });
       update((s) => markSaved(s, current.path, current.text, revision));
-      toast("Saved");
+      toast(t("Saved"));
     } catch (reason) { setError(String(reason)); }
     finally { writing.current = false; setSaving(false); }
   }
 
   function closeDocument(filePath: string) {
     const file = workspace.files.find((item) => item.path === filePath);
-    if (!file || (file.text !== file.saved && !window.confirm(`Discard unsaved changes to ${basename(filePath)}?`))) return;
+    if (!file || (file.text !== file.saved && !window.confirm(t("Discard unsaved changes to {0}?", basename(filePath))))) return;
     update((s) => {
       const files = s.files.filter((item) => item.path !== filePath);
       return { files, active: s.active === filePath ? files.at(-1)?.path ?? null : s.active };
@@ -223,50 +224,50 @@ export default function Editor({ project, workspace, update, openProject, recent
   return (
     <div className="editor-workspace">
       <div className="ide-body">
-        <aside aria-label="Activity bar" className="activity-bar">
-          <button type="button" aria-label="Explorer" aria-pressed={panels.explorer} className={`activity-btn${panels.explorer ? " is-active" : ""}`} onClick={() => setPanels((p) => ({ ...p, explorer: !p.explorer }))}><Icon name="folder" /></button>
-          <button type="button" aria-label="Terminal" aria-pressed={terminal} className={`activity-btn${terminal ? " is-active" : ""}`} onClick={() => setTerminal(!terminal)}><Icon name="terminal" /></button>
-          <button type="button" aria-label="Agents" aria-pressed={panels.agent} className={`activity-btn${panels.agent ? " is-active" : ""}`} onClick={() => setPanels((p) => ({ ...p, agent: !p.agent }))}><Icon name="bot" /></button>
+        <aside aria-label={t("Activity bar")} className="activity-bar">
+          <button type="button" aria-label={t("Explorer")} aria-pressed={panels.explorer} className={`activity-btn${panels.explorer ? " is-active" : ""}`} onClick={() => setPanels((p) => ({ ...p, explorer: !p.explorer }))}><Icon name="folder" /></button>
+          <button type="button" aria-label={t("Terminal")} aria-pressed={terminal} className={`activity-btn${terminal ? " is-active" : ""}`} onClick={() => setTerminal(!terminal)}><Icon name="terminal" /></button>
+          <button type="button" aria-label={t("Agents")} aria-pressed={panels.agent} className={`activity-btn${panels.agent ? " is-active" : ""}`} onClick={() => setPanels((p) => ({ ...p, agent: !p.agent }))}><Icon name="bot" /></button>
         </aside>
         {panels.explorer && (
-          <ResizablePanel label="File explorer" className="explorer-panel" edge="right" min={160} max={360}>
+          <ResizablePanel label={t("File explorer")} className="explorer-panel" edge="right" min={160} max={360}>
             <div className="panel-head">
-              <span style={{ fontSize: 12, fontWeight: 500, color: "var(--text-secondary)" }}>Explorer</span>
+              <span style={{ fontSize: 12, fontWeight: 500, color: "var(--text-secondary)" }}>{t("Explorer")}</span>
               <div style={{ display: "flex", alignItems: "center", gap: 4, minWidth: 0 }}>
                 <span className="font-mono" style={{ fontSize: 11, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{project.name}</span>
-                <button type="button" className="btn btn-ghost btn-icon" style={{ width: 24, height: 24 }} aria-label="Refresh files" onClick={() => setRefresh((n) => n + 1)}><Icon name="refresh-cw" size={14} /></button>
+                <button type="button" className="btn btn-ghost btn-icon" style={{ width: 24, height: 24 }} aria-label={t("Refresh files")} onClick={() => setRefresh((n) => n + 1)}><Icon name="refresh-cw" size={14} /></button>
               </div>
             </div>
-            <div className="editor-tree scroll-area" aria-label="Project files">
+            <div className="editor-tree scroll-area" aria-label={t("Project files")}>
               <Directory project={path} active={workspace.active} refresh={refresh} directory="" level={0} open={openDocument} />
             </div>
           </ResizablePanel>
         )}
         <main className="editor-main">
           <div className="editor-tabs">
-            <div role="tablist" aria-label="Open files" className="editor-files">
-              {!current && <div className="editor-tab" aria-selected="true"><button type="button" role="tab" aria-selected="true"><Icon name="file-code" size={14} /><span>Welcome</span></button></div>}
+            <div role="tablist" aria-label={t("Open files")} className="editor-files">
+              {!current && <div className="editor-tab" aria-selected="true"><button type="button" role="tab" aria-selected="true"><Icon name="file-code" size={14} /><span>{t("Welcome")}</span></button></div>}
               {workspace.files.map((file) => (
                 <div className="editor-tab" key={file.path} aria-selected={file.path === workspace.active}>
                   <button type="button" role="tab" aria-selected={file.path === workspace.active} title={file.path} onClick={() => openDocument(file.path)}>
                     <Icon name="file-code" size={14} /><span>{basename(file.path)}</span>
-                    {file.saved !== file.text && <span className="dot-6 editor-unsaved" aria-label="Unsaved changes" />}
+                    {file.saved !== file.text && <span className="dot-6 editor-unsaved" aria-label={t("Unsaved changes")} />}
                   </button>
-                  <button type="button" aria-label={`Close ${basename(file.path)}`} disabled={saving} onClick={() => closeDocument(file.path)}><Icon name="x" size={12} /></button>
+                  <button type="button" aria-label={t("Close {0}", basename(file.path))} disabled={saving} onClick={() => closeDocument(file.path)}><Icon name="x" size={12} /></button>
                 </div>
               ))}
             </div>
-            {current && current.text !== current.saved && <button type="button" className="btn btn-ghost" style={{ height: 26, margin: "0 8px", fontSize: 12 }} disabled={saving} onClick={save}>{saving ? "Saving…" : "Save ⌘S"}</button>}
+            {current && current.text !== current.saved && <button type="button" className="btn btn-ghost" style={{ height: 26, margin: "0 8px", fontSize: 12 }} disabled={saving} onClick={save}>{saving ? t("Saving…") : t("Save ⌘S")}</button>}
           </div>
           {error && <div className="editor-error banner banner-error" role="alert">{error}</div>}
           <CodeEditor workspace={workspace} project={path} save={save} change={(filePath, text) => update((s) => ({ ...s, files: s.files.map((file) => file.path === filePath ? { ...file, text } : file) }))} />
           {!current && <Welcome project={project} recent={recent} user={user} openProject={openProject} openRecent={openRecent} goChat={goChat}
-            openFile={() => void openDialog({ title: "Open file", defaultPath: path }).then((f) => {
-              if (typeof f !== "string" || !f.startsWith(`${path}/`)) { if (typeof f === "string") setError("Pick a file inside the project."); return; }
+            openFile={() => void openDialog({ title: t("Open file"), defaultPath: path }).then((f) => {
+              if (typeof f !== "string" || !f.startsWith(`${path}/`)) { if (typeof f === "string") setError(t("Pick a file inside the project.")); return; }
               void openDocument(f.slice(path.length + 1));
             })} />}
-          {terminal && <ResizablePanel as="section" label="Integrated terminal" className="terminal-panel" edge="top" min={112} max={640} maxPercent={66}>
-            <Suspense fallback={<div role="status">Loading terminal…</div>}><Terminal project={path} close={() => setTerminal(false)} /></Suspense>
+          {terminal && <ResizablePanel as="section" label={t("Integrated terminal")} className="terminal-panel" edge="top" min={112} max={640} maxPercent={66}>
+            <Suspense fallback={<div role="status">{t("Loading terminal…")}</div>}><Terminal project={path} close={() => setTerminal(false)} /></Suspense>
           </ResizablePanel>}
         </main>
         {panels.agent && <FileChat chat={chat} file={workspace.active} provider={lastProvider} ask={ask} stop={stop} removeFollowUp={removeFollowUp} resumeFollowUps={resumeFollowUps} close={() => setPanels((p) => ({ ...p, agent: false }))} />}

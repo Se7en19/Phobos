@@ -10,9 +10,29 @@ import "./styles/app.css";
 import "./styles/settings.css";
 import "./styles/composer.css";
 import "./styles/ai-composer.css";
-import { applyPrefs, loadPrefs, watchSystemTheme } from "./state/prefs";
+import { personalDefaults } from "./ipc";
+import { applyPrefs, loadPrefs, updatePrefs, watchSystemTheme } from "./state/prefs";
 import App from "./App";
 
 applyPrefs(loadPrefs());
 watchSystemTheme();
-createRoot(document.getElementById("root")!).render(<App />);
+async function start() {
+  try {
+    const prefs = loadPrefs();
+    if (!localStorage.getItem("claude-imported") && (prefs.personalRules === undefined || prefs.personalMcp === undefined)) {
+      const imported = await personalDefaults();
+      if (imported) {
+        updatePrefs({
+          personalRules: prefs.personalRules ?? imported.personalRules,
+          personalMcp: prefs.personalMcp ?? imported.personalMcp,
+        });
+        const saved = loadPrefs();
+        if (saved.personalRules !== undefined && saved.personalMcp !== undefined) {
+          localStorage.setItem("claude-imported", "yes");
+        }
+      }
+    }
+  } catch (error) { console.error("Could not load personal settings", error); }
+  createRoot(document.getElementById("root")!).render(<App />);
+}
+void start();

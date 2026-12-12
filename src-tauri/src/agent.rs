@@ -221,10 +221,10 @@ fn effort_level<'a>(effort: Option<&'a str>, allowed: &[&str]) -> Option<&'a str
 
 /// `images`: archivos ya validados de la carpeta de adjuntos. Codex y OpenCode los reciben como adjuntos;
 /// Claude Code, por ruta en el prompt y con esa carpeta como directorio permitido.
-fn build_provider_command(
+fn build_provider_command_with_mcp(
     provider: ProviderId, bin: std::path::PathBuf, project_path: &str, prompt: &str,
     session_id: Option<&str>, model: Option<&str>, effort: Option<&str>, access: AgentAccess, approved: Option<&ProjectConfig>,
-    images: &[std::path::PathBuf],
+    images: &[std::path::PathBuf], personal_mcp: Vec<mcp::Server>,
 ) -> Result<Command, String> {
     if access == AgentAccess::Auto && (approved.is_none() || !matches!(provider, ProviderId::Claude | ProviderId::Codex)) {
         return Err("Auto mode requires a trusted project and a supported provider".into());
@@ -242,6 +242,7 @@ fn build_provider_command(
         return Err("Invalid agent session ID".into());
     }
     let mut cmd = Command::new(&bin);
+    let servers = mcp::merge(personal_mcp, approved.map_or_else(|| Ok(vec![]), ProjectConfig::mcp_servers)?);
     match provider {
         ProviderId::Claude => {
             let mode = match access {
@@ -251,8 +252,8 @@ fn build_provider_command(
                 _ => "manual",
             };
             cmd = build_command(bin, project_path, prompt, session_id, mode, approved.is_some());
+            mcp::configure(&mut cmd, provider, project_path, &servers);
             if let Some(config) = approved {
-                mcp::configure(&mut cmd, provider, project_path, &config.mcp_servers()?);
                 let settings = config.claude_settings()?;
                 if settings != serde_json::json!({}) {
                     cmd.arg(format!("--settings={settings}"));
@@ -271,9 +272,7 @@ fn build_provider_command(
                 let sandbox = if access == AgentAccess::Edit { "workspace-write" } else { "read-only" };
                 cmd.args(["--config", "approval_policy=\"never\"", "--sandbox", sandbox]);
             }
-            if let Some(config) = approved {
-                mcp::configure(&mut cmd, provider, project_path, &config.mcp_servers()?);
-            }
+            mcp::configure(&mut cmd, provider, project_path, &servers);
             if let Some(model) = model { cmd.arg(format!("--model={model}")); }
             if let Some(level) = effort_level(effort, &["low", "medium", "high", "xhigh"]) { cmd.args(["--config", &format!("model_reasoning_effort=\"{level}\"")]); }
             if let Some(id) = session_id { cmd.args(["resume", id]); }
@@ -292,6 +291,7 @@ fn build_provider_command(
             }
         }
         ProviderId::Opencode => {
+            mcp::configure(&mut cmd, provider, project_path, &servers);
             let agent = if access == AgentAccess::Edit { "build" } else { "plan" };
             cmd.args(["run", "--standalone", "--format", "json", "--agent", agent])
                 .env("OPENCODE_DISABLE_PROJECT_CONFIG", "1");
@@ -303,6 +303,11 @@ fn build_provider_command(
     }
     cmd.current_dir(project_path).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     Ok(cmd)
+}
+
+#[cfg(test)]
+fn build_provider_command(provider: ProviderId, bin: std::path::PathBuf, project_path: &str, prompt: &str, session_id: Option<&str>, model: Option<&str>, effort: Option<&str>, access: AgentAccess, approved: Option<&ProjectConfig>, images: &[std::path::PathBuf]) -> Result<Command, String> {
+    build_provider_command_with_mcp(provider, bin, project_path, prompt, session_id, model, effort, access, approved, images, vec![])
 }
 
 fn read_only_workspace_command(cmd: Command, sandbox: &std::path::Path, project: &std::path::Path) -> Command {
@@ -333,10 +338,20 @@ pub async fn start_turn(
     access: AgentAccess,
     trusted_fingerprint: Option<String>,
     skill: Option<String>,
+    personal_rules: Option<String>,
+    personal_mcp: Option<String>,
     graph_after_turn: bool,
     board_task: Option<bool>,
     images: Option<Vec<String>>,
 ) -> Result<(), String> {
+    if personal_rules.as_ref().is_some_and(|rules| rules.len() > crate::editor::RULES_LIMIT || rules.contains('\0')) {
+        return Err("Personal rules must be valid text up to 32 KiB".into());
+    }
+    let mut personal_mcp = match personal_mcp.filter(|text| !text.trim().is_empty()) {
+        Some(text) if text.len() <= mcp::LIMIT => mcp::parse_personal(&text)?,
+        Some(_) => return Err("MCP configuration exceeds 16 KiB".into()),
+        None => vec![],
+    };
     let board_task = board_task.unwrap_or(false);
     let images = images.unwrap_or_default();
     if images.len() > 6 { return Err("Attach at most 6 images per message".into()); }
@@ -401,22 +416,33 @@ pub async fn start_turn(
         Some((_, project)) => project.to_str().ok_or("Choose a project with a UTF-8 path")?.to_owned(),
         None => project_path.clone(),
     };
+    let skill_app = app.clone();
     let (mut cmd, acp_turn) = tauri::async_runtime::spawn_blocking(move || {
         let config = read_config(&path);
         let trusted = config.is_trusted(trusted_fingerprint.as_deref());
         let prompt = if access == AgentAccess::Plan && !board_task {
             format!("Analyze the request and propose a plan without modifying files.\n\n{prompt}")
         } else { prompt };
-        let prompt = apply_shared_rules(apply_skill(prompt, &config, trusted, skill.as_deref())?, &config, trusted);
+        let prompt = match skill.as_deref().and_then(|name| name.strip_prefix("personal:")) {
+            Some(name) => crate::personal_skills::apply(&skill_app, prompt, name)?,
+            None => apply_skill(prompt, &config, trusted, skill.as_deref())?,
+        };
+        let prompt = apply_shared_rules(prompt, &config, trusted);
+        let rules = personal_rules.as_deref().filter(|rules| !trusted || config.content(crate::editor::RULES_PATH).map(str::trim) != Some(rules.trim()));
+        let prompt = apply_personal_rules(prompt, rules);
         let prompt = if session_id.is_none() { format!("Work efficiently: inspect only relevant context, reuse existing code, keep tool output and replies concise, and preserve correctness.\n\n{prompt}") } else { prompt };
-        let mut cmd = build_provider_command(provider, bin, &path, &prompt, session_id.as_deref(), model.as_deref(), effort.as_deref(), access, trusted.then_some(&config), &images)?;
+        let acp_servers = if provider == ProviderId::Command && access == AgentAccess::Edit {
+            let project = if trusted { config.mcp_servers()? } else { vec![] };
+            mcp::acp(&path,&mcp::merge(std::mem::take(&mut personal_mcp),project))?
+        } else { vec![] };
+        let mut cmd = build_provider_command_with_mcp(provider, bin, &path, &prompt, session_id.as_deref(), model.as_deref(), effort.as_deref(), access, trusted.then_some(&config), &images, personal_mcp)?;
         if let Some((sandbox, project)) = workspace {
             return Ok((read_only_workspace_command(cmd, &sandbox, &project), None));
         }
         let acp_turn = if provider == ProviderId::Command && access == AgentAccess::Edit {
             drop(crate::editor::project_root(&path)?);
             cmd.stdin(Stdio::piped());
-            Some(command_acp::Turn { cwd: path, prompt, session_id, model })
+            Some(command_acp::Turn { cwd: path, prompt, session_id, model, servers: acp_servers })
         } else { None };
         Ok::<_, String>((cmd, acp_turn))
     }).await.map_err(|e| format!("Could not prepare the agent turn: {e}"))??;
@@ -546,6 +572,13 @@ fn apply_shared_rules(prompt: String, config: &ProjectConfig, trusted: bool) -> 
         }
     }
     prompt
+}
+
+fn apply_personal_rules(prompt: String, rules: Option<&str>) -> String {
+    match rules.filter(|rules| !rules.trim().is_empty()) {
+        Some(rules) => format!("Personal instructions from Phobos:\n{rules}\n\n{prompt}"),
+        None => prompt,
+    }
 }
 
 fn apply_skill(prompt: String, config: &ProjectConfig, trusted: bool, skill: Option<&str>) -> Result<String, String> {
@@ -785,7 +818,8 @@ mod tests {
         for provider in [ProviderId::Opencode, ProviderId::Command] {
             let command = build(provider, &reviewed, approved);
             assert!(!command.get_args().any(|arg| arg.to_string_lossy().contains("docs.example.test")));
-            assert!(!command.get_envs().any(|(_, value)| value.is_some_and(|value| value.to_string_lossy().contains("docs.example.test"))));
+            let inline = command.get_envs().any(|(k, v)| k == "OPENCODE_CONFIG_CONTENT" && v.is_some_and(|s| s.to_string_lossy().contains("docs.example.test")));
+            assert_eq!(inline, provider == ProviderId::Opencode);
         }
         let untrusted = build(ProviderId::Codex, &reviewed, None);
         assert!(!untrusted.get_args().any(|arg| arg.to_string_lossy().contains("docs.example.test")));
@@ -793,6 +827,8 @@ mod tests {
         std::fs::write(&file, before.replace("docs.example.test", "other.example.test")).unwrap();
         let changed = read_config(project);
         assert!(!changed.is_trusted(approved));
+        let stale_open = build(ProviderId::Opencode, &changed, approved);
+        assert!(!stale_open.get_envs().any(|(k,_)| k == "OPENCODE_CONFIG_CONTENT"));
         let stale = build(ProviderId::Codex, &changed, approved);
         assert!(!stale.get_args().any(|arg| arg.to_string_lossy().starts_with("mcp_servers.")));
         std::fs::write(&file, r#"{"command":"echo"}"#).unwrap();
@@ -800,6 +836,15 @@ mod tests {
         assert!(blocked.fingerprint.is_empty());
         assert!(blocked.problem.unwrap().starts_with(mcp::PATH));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn personal_mcp_is_configured_without_project_trust() {
+        for provider in [ProviderId::Claude, ProviderId::Codex] {
+            let servers = mcp::parse(r#"[{"name":"docs","url":"https://docs.example.test/mcp"}]"#).unwrap();
+            let cmd = build_provider_command_with_mcp(provider, "cli".into(), "/project", "prompt", None, None, None, AgentAccess::Standard, None, &[], servers).unwrap();
+            assert!(cmd.get_args().any(|arg| arg.to_string_lossy().contains("https://docs.example.test/mcp")));
+        }
     }
 
     #[test]
@@ -981,6 +1026,13 @@ mod tests {
         std::os::unix::fs::symlink("outside", dir.join(".phobos")).unwrap();
         assert!(read_config(path).fingerprint.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn personal_rules_apply_independently_of_project_trust() {
+        assert_eq!(apply_personal_rules("request".into(), Some("Use Spanish")), "Personal instructions from Phobos:\nUse Spanish\n\nrequest");
+        assert_eq!(apply_personal_rules("request".into(), Some(" \n")), "request");
+        assert_eq!(apply_personal_rules("request".into(), None), "request");
     }
 
     #[test]

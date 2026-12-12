@@ -1,3 +1,4 @@
+import { t } from "@/state/i18n";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 type Edge = "left" | "right" | "top";
@@ -50,7 +51,7 @@ export function ResizablePanel({ as: Panel = "aside", label, className, edge, mi
     <Panel ref={panel} id={id} className={`${className} resizable-panel`} aria-label={label} hidden={hidden}
       style={vertical ? { height: size, minHeight: min, maxHeight: maxSize } : { width: size, minWidth: min, maxWidth: maxSize }}>
       <div ref={handle} className="panel-resize-handle" data-edge={edge} role="separator" tabIndex={0}
-        aria-label={`Resize ${label.toLowerCase()}`} aria-controls={id} aria-orientation={vertical ? "horizontal" : "vertical"}
+        aria-label={t("Resize {0}", label.toLowerCase())} aria-controls={id} aria-orientation={vertical ? "horizontal" : "vertical"}
         aria-valuemin={min} aria-valuemax={max} aria-valuenow={min}
         onPointerDown={(e) => {
           if (e.button !== 0 || !e.isPrimary) return;

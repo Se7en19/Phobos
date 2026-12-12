@@ -1,3 +1,4 @@
+import { t } from "@/state/i18n";
 import { useEffect, useState } from "react";
 import StreamingMessage from "@/components/ui/streaming-message";
 import { Icon } from "../ui/Icon";
@@ -19,7 +20,7 @@ export function UserMessage({ message }: { message: Extract<Msg, { role: "user" 
   return (
     <div className="user-msg">
       {(images.length > 0 || photos.length > 0) && (
-        <ul className="msg-attachments msg-images" aria-label="Images">
+        <ul className="msg-attachments msg-images" aria-label={t("Images")}>
           {images.map((path, n) => <li key={path}><Attachment path={path} image={n + 1} /></li>)}
           {photos.map((path) => <li key={path}><Attachment path={path} /></li>)}
         </ul>
@@ -27,7 +28,7 @@ export function UserMessage({ message }: { message: Extract<Msg, { role: "user" 
       {(text || documents.length > 0) && (
         <StreamingMessage role="user" content={collapsed ? "" : text}>
           {documents.length > 0 && (
-            <ul className="msg-attachments" aria-label="Attachments">
+            <ul className="msg-attachments" aria-label={t("Attachments")}>
               {documents.map((path) => <li key={path}><Attachment path={path} /></li>)}
             </ul>
           )}
@@ -56,11 +57,11 @@ function Attachment({ path, image }: { path: string; image?: number }) {
   const isImage = image !== undefined || IMAGE.test(path);
   const url = useImage(path, isImage);
   const [open, setOpen] = useState(false);
-  const name = image ? `Image ${image}` : baseName(path);
+  const name = image ? t("Image {0}", image) : baseName(path);
 
   if (isImage && url !== null) return (
     <>
-      <button type="button" className="msg-thumb" aria-label={`Preview ${name}`} title={name} disabled={!url} onClick={() => setOpen(true)}>
+      <button type="button" className="msg-thumb" aria-label={t("Preview {0}", name)} title={name} disabled={!url} onClick={() => setOpen(true)}>
         {url && <img src={url} alt="" />}
       </button>
       {open && url && <Viewer kind="image" title={name} onClose={() => setOpen(false)}><img className="viewer-img" src={url} alt={name} /></Viewer>}
@@ -72,13 +73,13 @@ function Attachment({ path, image }: { path: string; image?: number }) {
     </button>
   );
   return (
-    <span className="msg-file" data-static title={isImage ? "This image is no longer available" : path}>
+    <span className="msg-file" data-static title={isImage ? t("This image is no longer available") : path}>
       <Icon name={isImage ? "alert-circle" : "file-code"} size={14} /><span>{name}</span>
     </span>
   );
 }
 
-const MARKER = /(\[Pasted text #\d+ \+(\d+) lines\])/;
+const MARKER = /(\[(?:Pasted text #|#)\d+ \+(\d+)(?: lines)?\])/;
 
 // Texto del usuario con cada bloque pegado como enlace compacto; al pulsarlo se abre en un panel lateral.
 function PastedText({ text, pasted }: { text: string; pasted?: Record<string, string> }) {
@@ -91,10 +92,10 @@ function PastedText({ text, pasted }: { text: string; pasted?: Record<string, st
       {parts.map((part, i) => {
         if (i % 3 === 2) return null;
         if (i % 3 === 0 || !(part in pasted)) return part;
-        return <button key={i} type="button" className="pasted-link" onClick={() => setShown(part)}><Icon name="file-text" size={14} />Pasted text, {Number(parts[i + 1]).toLocaleString()} lines</button>;
+        return <button key={i} type="button" className="pasted-link" onClick={() => setShown(part)}><Icon name="file-text" size={14} />{t("Pasted text, {0} lines", Number(parts[i + 1]))}</button>;
       })}
       {shown && (
-        <Viewer kind="side" title="Pasted text" onClose={() => setShown(undefined)} actions={<CopyButton text={pasted[shown]} label="Copy pasted text" />}>
+        <Viewer kind="side" title={t("Pasted text")} onClose={() => setShown(undefined)} actions={<CopyButton text={pasted[shown]} label={t("Copy pasted text")} />}>
           <pre className="viewer-text" tabIndex={0}>{pasted[shown]}</pre>
         </Viewer>
       )}

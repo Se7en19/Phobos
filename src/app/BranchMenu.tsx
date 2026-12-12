@@ -1,3 +1,4 @@
+import { t } from "@/state/i18n";
 import { useState } from "react";
 import { Icon } from "../ui/Icon";
 import { Popover } from "../ui/Popover";
@@ -15,14 +16,14 @@ export function BranchMenu({ path, branch, disabled, changed }: { path: string; 
   async function pick(name: string, close: () => void) {
     close();
     if (name === branch) return;
-    try { await gitCheckout(path, name); toast(`Switched to ${name}`, "ok", "git-branch"); }
+    try { await gitCheckout(path, name); toast(t("Switched to {0}", name), "ok", "git-branch"); }
     catch (e) { toast(String(e), "error"); }
     changed();
   }
 
-  if (!branch) return <span className="tray-meta" data-static title="This folder is not a git repository"><Icon name="git-branch" size={14} /><span>No repository</span></span>;
+  if (!branch) return <span className="tray-meta" data-static title={t("This folder is not a git repository")}><Icon name="git-branch" size={14} /><span>{t("No repository")}</span></span>;
   return (
-    <Popover id="branch-pop" label={`Branch ${branch}`} disabled={disabled}
+    <Popover id="branch-pop" label={t("Branch {0}", branch)} disabled={disabled}
       onOpen={() => { setQuery(""); void gitBranches(path).then(setAll); }}
       trigger={<><Icon name="git-branch" size={14} /><span className="font-mono">{branch}</span><Icon name="chevron-down" size={14} /></>}>
       {(close) => {
@@ -30,25 +31,25 @@ export function BranchMenu({ path, branch, disabled, changed }: { path: string; 
         const list = (tab === "local" && !all.local.length ? [branch] : all[tab]).filter((b) => b.toLowerCase().includes(q));
         return (
           <>
-            <div className="picker-tabs" role="tablist" aria-label="Branch type">
-              {(["local", "remote"] as const).map((t) => (
-                <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>
-                  {t === "local" ? "Local" : "Remote"}<span>{all[t].length || ""}</span>
+            <div className="picker-tabs" role="tablist" aria-label={t("Branch type")}>
+              {(["local", "remote"] as const).map((kind) => (
+                <button key={kind} type="button" role="tab" aria-selected={tab === kind} onClick={() => setTab(kind)}>
+                  {kind === "local" ? t("Local") : t("Remote")}<span>{all[kind].length || ""}</span>
                 </button>
               ))}
             </div>
             {all[tab].length > 8 && (
               <div className="picker-search"><Icon name="search" size={14} />
-                <input type="text" aria-label="Search branches" placeholder="Search branches" value={query} maxLength={80} onChange={(e) => setQuery(e.target.value)} />
+                <input type="text" aria-label={t("Search branches")} placeholder={t("Search branches")} value={query} maxLength={80} onChange={(e) => setQuery(e.target.value)} />
               </div>
             )}
-            <div className="picker-list" role="listbox" aria-label={`${tab} branches`}>
+            <div className="picker-list" role="listbox" aria-label={tab === "local" ? t("Local branches") : t("Remote branches")}>
               {list.map((b) => (
                 <button key={b} type="button" role="option" aria-selected={b === branch} className="picker-row project-row" onClick={() => void pick(b, close)}>
                   <span className="font-mono">{b}</span>{b === branch && <Icon name="check" size={14} />}
                 </button>
               ))}
-              {list.length === 0 && <div className="picker-empty">{tab === "remote" && !all.remote.length ? "No remote branches. Run git fetch to see them" : "No branch matches"}</div>}
+              {list.length === 0 && <div className="picker-empty">{tab === "remote" && !all.remote.length ? t("No remote branches. Run git fetch to see them") : t("No branch matches")}</div>}
             </div>
           </>
         );

@@ -1,3 +1,4 @@
+import { locale, t, translateError } from "@/state/i18n";
 import { useEffect, useRef, useState } from "react";
 import { isReady, providerColor, providerNames, type ProjectConfig, type ProviderId, type ProviderStatus } from "../ipc";
 import type { ChatState } from "../state/chat";
@@ -25,20 +26,20 @@ function NewTaskDialog({ onAdd, onClose }: { onAdd: (prompt: string, provider: P
     <dialog ref={ref} className="dialog" aria-labelledby="dlg-task" onClose={onClose}>
       <form method="dialog" onSubmit={(e) => { if (!draft.trim()) { e.preventDefault(); return; } onAdd(draft.trim(), provider); }}>
         <div className="dialog-head">
-          <span id="dlg-task" style={{ fontSize: 14, fontWeight: 600 }}>New task</span>
-          <button type="button" aria-label="Close" className="btn btn-ghost btn-icon" onClick={() => ref.current?.close()}><Icon name="x" /></button>
+          <span id="dlg-task" style={{ fontSize: 14, fontWeight: 600 }}>{t("New task")}</span>
+          <button type="button" aria-label={t("Close")} className="btn btn-ghost btn-icon" onClick={() => ref.current?.close()}><Icon name="x" /></button>
         </div>
         <div className="dialog-body task-form">
-          <label htmlFor="board-task-prompt">What should the agent plan or review?</label>
+          <label htmlFor="board-task-prompt">{t("What should the agent plan or review?")}</label>
           <textarea id="board-task-prompt" rows={4} autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} />
-          <label htmlFor="board-task-provider">Provider</label>
+          <label htmlFor="board-task-provider">{t("Provider")}</label>
           <select id="board-task-provider" className="btn btn-secondary" value={provider} onChange={(e) => setProvider(e.target.value as ProviderId)}>
             {boardProviders.map((id) => <option key={id} value={id}>{providerNames[id]}</option>)}
           </select>
         </div>
         <div className="dialog-foot">
-          <button type="button" className="btn btn-secondary" onClick={() => ref.current?.close()}>Cancel</button>
-          <button type="submit" className="btn btn-primary" disabled={!draft.trim()}>Add task</button>
+          <button type="button" className="btn btn-secondary" onClick={() => ref.current?.close()}>{t("Cancel")}</button>
+          <button type="submit" className="btn btn-primary" disabled={!draft.trim()}>{t("Add task")}</button>
         </div>
       </form>
     </dialog>
@@ -65,8 +66,8 @@ export function TaskBoard({ project, tasks, chats, providers, storageError, revi
   const connected = providers?.filter(isReady) ?? [];
   const canRun = (id: ProviderId) => connected.some((info) => info.id === id && info.board_supported);
   const notes = [
-    connected.length === 0 && (providers ? "Connect a provider in Settings to run tasks." : "Checking providers…"),
-    connected.some((info) => !info.board_supported) && "Claude Code, OpenCode and Command Code require Bubblewrap to run board tasks.",
+    connected.length === 0 && (providers ? t("Connect a provider in Settings to run tasks.") : t("Checking providers…")),
+    connected.some((info) => !info.board_supported) && t("Claude Code, OpenCode and Command Code require Bubblewrap to run board tasks."),
   ].filter(Boolean);
 
   return (
@@ -77,11 +78,11 @@ export function TaskBoard({ project, tasks, chats, providers, storageError, revi
         <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 16 }}>
           {reviewRequired && (
             <div className="banner" role="status" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-              <span>Shared project settings are ignored until you review them.</span>
-              <button type="button" className="btn btn-secondary" style={small} onClick={() => setAskTrust(true)}>Trust project</button>
+              <span>{t("Shared project settings are ignored until you review them.")}</span>
+              <button type="button" className="btn btn-secondary" style={small} onClick={() => setAskTrust(true)}>{t("Trust project")}</button>
             </div>
           )}
-          {storageError && <p role="alert" className="banner banner-error" style={{ margin: 0 }}>Could not save tasks locally. They are available in this window.</p>}
+          {storageError && <p role="alert" className="banner banner-error" style={{ margin: 0 }}>{t("Could not save tasks locally. They are available in this window.")}</p>}
           {notes.map((note) => <p key={note as string} role="status" className="task-board-note">{note}</p>)}
         </div>
       )}
@@ -89,15 +90,15 @@ export function TaskBoard({ project, tasks, chats, providers, storageError, revi
         {lanes.map(({ label, empty, statuses }) => {
           const cards = tasks.filter((task) => statuses.includes(task.status));
           return (
-            <section key={label} className="kanban-col" aria-label={label}>
+            <section key={label} className="kanban-col" aria-label={t(label)}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "2px 4px" }}>
-                <h2 style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>{label}</h2>
+                <h2 style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>{t(label)}</h2>
                 <span className="tabular-nums" style={{ fontSize: 12, color: label === "Running" && cards.length ? "var(--on-accent-subtle)" : "var(--text-muted)" }}>{cards.length}</span>
               </div>
               {cards.length === 0 && (
                 <div className="empty-state" style={{ padding: "24px 14px" }}>
-                  <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{empty}</div>
-                  {label === "Queued" && <button type="button" className="btn btn-secondary" style={{ ...small, height: 28, padding: "0 10px" }} onClick={() => setComposing(true)}>Add task</button>}
+                  <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{t(empty)}</div>
+                  {label === "Queued" && <button type="button" className="btn btn-secondary" style={{ ...small, height: 28, padding: "0 10px" }} onClick={() => setComposing(true)}>{t("Add task")}</button>}
                 </div>
               )}
               {cards.map((task) => {
@@ -106,19 +107,19 @@ export function TaskBoard({ project, tasks, chats, providers, storageError, revi
                 const output = task.status === "running" ? assistant?.text : task.output;
                 const failed = task.status === "failed";
                 const showLog = openLog === task.id;
-                const secs = assistant?.durationMs !== undefined ? `${(assistant.durationMs / 1000).toFixed(1)}s` : null;
+                const secs = assistant?.durationMs !== undefined ? t("{0}s", (assistant.durationMs / 1000).toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })) : null;
                 return (
                   <article key={task.id} className={`task-card${task.status === "running" ? " is-running" : ""}${failed ? " task-card-failed" : ""}`}>
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                       <span className="provider-chip"><span className="dot-6" style={{ background: providerColor(task.provider) }} /><span>{providerNames[task.provider]}</span></span>
-                      <span style={{ fontSize: 12, fontWeight: failed ? 500 : 400, color: failed ? "var(--on-error-subtle)" : "var(--text-secondary)" }}>{statusLabel[task.status]}</span>
+                      <span style={{ fontSize: 12, fontWeight: failed ? 500 : 400, color: failed ? "var(--on-error-subtle)" : "var(--text-secondary)" }}>{t(statusLabel[task.status])}</span>
                     </div>
                     <h3 style={{ margin: 0, fontSize: 13, fontWeight: 500, lineHeight: "18px" }}>{task.prompt.split("\n", 1)[0]}</h3>
-                    {failed && task.error && <div className="font-mono task-log">{task.error}</div>}
+                    {failed && task.error && <div className="font-mono task-log">{translateError(task.error)}</div>}
                     {showLog && (
-                      <div className="task-log" role="region" aria-label="Task result" tabIndex={0}>
+                      <div className="task-log" role="region" aria-label={t("Task result")} tabIndex={0}>
                         {task.prompt.includes("\n") && <p style={{ marginTop: 0 }}>{task.prompt}</p>}
-                        {output || "No output yet."}
+                        {output || t("No output yet.")}
                       </div>
                     )}
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
@@ -126,14 +127,14 @@ export function TaskBoard({ project, tasks, chats, providers, storageError, revi
                       <div style={{ display: "flex", gap: 6 }}>
                         {(output || task.prompt.includes("\n")) && (
                           <button type="button" className="btn btn-secondary" style={small} aria-expanded={showLog} onClick={() => setOpenLog(showLog ? null : task.id)}>
-                            {showLog ? "Hide log" : "View log"}
+                            {showLog ? t("Hide log") : t("View log")}
                           </button>
                         )}
                         {(task.status === "queued" || failed) && (
-                          <button type="button" className="btn btn-secondary" style={small} disabled={!canRun(task.provider)} onClick={() => run(task)}>{failed ? "Retry" : "Run"}</button>
+                          <button type="button" className="btn btn-secondary" style={small} disabled={!canRun(task.provider)} onClick={() => run(task)}>{failed ? t("Retry") : t("Run")}</button>
                         )}
-                        {task.status === "running" && <button type="button" className="btn btn-secondary" style={small} onClick={() => stop(task)}>Stop</button>}
-                        {task.status === "review" && <button type="button" className="btn btn-secondary" style={small} onClick={() => complete(task)}>Mark done</button>}
+                        {task.status === "running" && <button type="button" className="btn btn-secondary" style={small} onClick={() => stop(task)}>{t("Stop")}</button>}
+                        {task.status === "review" && <button type="button" className="btn btn-secondary" style={small} onClick={() => complete(task)}>{t("Mark done")}</button>}
                       </div>
                     </div>
                   </article>

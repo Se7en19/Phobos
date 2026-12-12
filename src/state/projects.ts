@@ -1,3 +1,4 @@
+import { t } from "@/state/i18n";
 // Proyectos recientes y proyecto abierto, guardados en localStorage.
 export type Project = { name: string; path: string; openedAt: number };
 
@@ -33,11 +34,11 @@ export function openProject(path: string): { current: Project; recent: Project[]
 
 export function timeAgo(then: number, now = Date.now()): string {
   const m = Math.floor((now - then) / 60000);
-  if (m < 1) return "Just now";
-  if (m < 60) return `${m}m ago`;
+  if (m < 1) return t("Just now");
+  if (m < 60) return t("{0}m ago", m);
   const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  return h < 48 ? "Yesterday" : `${Math.floor(h / 24)}d ago`;
+  if (h < 24) return t("{0}h ago", h);
+  return h < 48 ? t("Yesterday") : t("{0}d ago", Math.floor(h / 24));
 }
 
 /** Ruta con ~ en lugar del home del usuario. */

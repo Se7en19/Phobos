@@ -1,9 +1,8 @@
 // Fechas y horas según las preferencias de idioma y formato.
 import { loadPrefs } from "./prefs";
 
-// La interfaz está en inglés: sin elección, las fechas también (no mezclar con el idioma del sistema).
-export const localeTag = () => { const l = loadPrefs().locale; return l === "system" ? undefined : l || "en-US"; };
-const locale = localeTag;
+import { locale } from "./i18n";
+export const localeTag = locale;
 const hour12 = () => { const f = loadPrefs().timeFormat; return f === "system" ? undefined : f === "12h"; };
 
 export const clock = (ms: number, withMs = false) =>

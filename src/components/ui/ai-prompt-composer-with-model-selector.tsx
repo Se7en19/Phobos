@@ -1,5 +1,6 @@
 "use client";
 
+import { t } from "@/state/i18n";
 import { useEffect, useState, type ComponentProps } from "react";
 import { AudioLines, Paperclip, SendHorizontal, Square } from "lucide-react";
 import { ModeMenu } from "@/app/AgentMenus";
@@ -33,17 +34,17 @@ function Microphone({ onText }: { onText: (value: string) => void }) {
     const session = new Recognition();
     session.lang = navigator.language;
     session.onresult = (event) => onText(event.results[0][0].transcript);
-    session.onerror = ({ error }) => { if (error !== "aborted") toast("Dictation unavailable. Check microphone access.", "error"); };
+    session.onerror = ({ error }) => { if (error !== "aborted") toast(t("Dictation unavailable. Check microphone access."), "error"); };
     session.onend = () => setActive(undefined);
     try { session.start(); setSeconds(0); setActive(session); }
-    catch { toast("Could not start dictation", "error"); }
+    catch { toast(t("Could not start dictation"), "error"); }
   }
 
-  const label = !Recognition ? "Dictation unavailable on this system" : active ? "Stop dictation" : "Dictate message";
+  const label = !Recognition ? t("Dictation unavailable on this system") : active ? t("Stop dictation") : t("Dictate message");
   return (
     <button type="button" className="tray-icon" aria-label={label} title={label} disabled={!Recognition} aria-pressed={!!active} onClick={toggle}>
       {active ? <span className="record-dot" /> : <AudioLines size={15} />}
-      <span>{active ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}` : "Record"}</span>
+      <span>{active ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}` : t("Record")}</span>
     </button>
   );
 }
@@ -64,18 +65,18 @@ export interface AIComposerProps {
 // El contenedor conserva el borrador, los adjuntos y los permisos de la sesión.
 export default function AIComposer({ input, mode, model, onAttach, onDictate, onSubmit, canSend, queue, onStop, publishing }: AIComposerProps) {
   return (
-    <section className="tray-sheet" aria-label="AI prompt composer">
-      <textarea rows={1} placeholder="Planifica, crea, automatiza / @ para contexto" aria-label="Ask anything or assign a task" {...input} />
+    <section className="tray-sheet" aria-label={t("AI prompt composer")}>
+      <textarea rows={1} placeholder={t("Plan, build, automate / @ for context")} aria-label={t("Ask anything or assign a task")} {...input} />
       <div className="composer-controls">
-        <button type="button" aria-label="Attach files" title="Reference files in your message (Ctrl+U)" className="tray-icon" onClick={onAttach}>
-          <Paperclip size={14} /><span>Add files</span>
+        <button type="button" aria-label={t("Attach files")} title={t("Reference files in your message (Ctrl+U)")} className="tray-icon" onClick={onAttach}>
+          <Paperclip size={14} /><span>{t("Add files")}</span>
         </button>
         <ModeMenu {...mode} />
         <ModelPicker {...model} />
         <div className="composer-actions">
           <Microphone onText={onDictate} />
-          {onStop && <button type="button" className="tray-send" data-stop aria-label="Stop generation" disabled={publishing} onClick={onStop}><Square size={12} /></button>}
-          {(!onStop || input.value) && <button type="button" className="tray-send" aria-label={queue ? "Queue message" : "Send task"} disabled={!canSend} onClick={onSubmit}><SendHorizontal size={14} /></button>}
+          {onStop && <button type="button" className="tray-send" data-stop aria-label={t("Stop generation")} disabled={publishing} onClick={onStop}><Square size={12} /></button>}
+          {(!onStop || input.value) && <button type="button" className="tray-send" aria-label={queue ? t("Queue message") : t("Send task")} disabled={!canSend} onClick={onSubmit}><SendHorizontal size={14} /></button>}
         </div>
       </div>
     </section>

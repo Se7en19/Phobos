@@ -1,3 +1,4 @@
+import { locale, t } from "../state/i18n";
 import { useState, type ReactElement } from "react";
 import { loadPrefs, savePrefs, type Prefs, type ThemePref } from "../state/prefs";
 
@@ -53,27 +54,27 @@ export function Appearance() {
   return (
     <div className="settings-content" style={{ gap: 24 }}>
       <header style={{ paddingBottom: 16, borderBottom: "1px solid var(--border)" }}>
-        <h1 style={{ margin: 0, fontSize: 20, lineHeight: "26px", fontWeight: 600, color: "var(--text-primary)" }}>Appearance</h1>
-        <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>Choose surface theme, accent color, UI density, and motion preferences.</p>
+        <h1 style={{ margin: 0, fontSize: 20, lineHeight: "26px", fontWeight: 600, color: "var(--text-primary)" }}>{t("Appearance")}</h1>
+        <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>{t("Choose a theme, accent color, spacing, and animations.")}</p>
       </header>
 
       <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-        <span style={{ fontSize: 13, fontWeight: 500, color: "var(--text-primary)" }}>Theme</span>
+        <span style={{ fontSize: 13, fontWeight: 500, color: "var(--text-primary)" }}>{t("Theme")}</span>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 12 }}>
-          {(["dark", "light", "system"] as ThemePref[]).map((t) => (
-            <button key={t} type="button" aria-pressed={prefs.theme === t} className="theme-card" onClick={() => update({ theme: t })}>
-              {PREVIEWS[t]}
-              <span style={{ fontSize: 12, fontWeight: 500, color: prefs.theme === t ? "var(--text-primary)" : "var(--text-secondary)", textTransform: "capitalize" }}>{t}</span>
+          {(["dark", "light", "system"] as ThemePref[]).map((theme) => (
+            <button key={theme} type="button" aria-pressed={prefs.theme === theme} className="theme-card" onClick={() => update({ theme })}>
+              {PREVIEWS[theme]}
+              <span style={{ fontSize: 12, fontWeight: 500, color: prefs.theme === theme ? "var(--text-primary)" : "var(--text-secondary)", textTransform: "capitalize" }}>{t(theme)}</span>
             </button>
           ))}
         </div>
       </section>
 
       <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-        <span style={{ fontSize: 13, fontWeight: 500, color: "var(--text-primary)" }}>Accent color</span>
+        <span style={{ fontSize: 13, fontWeight: 500, color: "var(--text-primary)" }}>{t("Accent color")}</span>
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
           {ACCENTS.map(([value, label, color]) => (
-            <button key={label} type="button" aria-label={label} title={label} aria-pressed={prefs.accent === value} className="swatch"
+            <button key={label} type="button" aria-label={t(label)} title={t(label)} aria-pressed={prefs.accent === value} className="swatch"
               style={{ background: color }} onClick={() => update({ accent: value })} />
           ))}
         </div>
@@ -81,24 +82,24 @@ export function Appearance() {
 
       <section className="card" style={{ overflow: "hidden" }}>
         <div style={row()}>
-          <Label title="UI density" sub="Adjust spacing in sidebars, tables, and task cards." />
-          <div role="tablist" aria-label="UI density" className="segmented">
+          <Label title={t("UI density")} sub={t("Adjust spacing in sidebars, tables, and task cards.")} />
+          <div role="tablist" aria-label={t("UI density")} className="segmented">
             {([["comfortable", "Comfortable"], ["compact", "Compact"]] as const).map(([id, text]) => (
-              <button key={id} role="tab" aria-selected={prefs.density === id} type="button" className="segmented-item" onClick={() => update({ density: id })}>{text}</button>
+              <button key={id} role="tab" aria-selected={prefs.density === id} type="button" className="segmented-item" onClick={() => update({ density: id })}>{t(text)}</button>
             ))}
           </div>
         </div>
         <div style={row()}>
-          <Label title="Sidebar position" sub="Dock the primary navigation panel left or right." />
-          <div role="tablist" aria-label="Sidebar position" className="segmented">
+          <Label title={t("Sidebar position")} sub={t("Choose which side the sidebar appears on.")} />
+          <div role="tablist" aria-label={t("Sidebar position")} className="segmented">
             {([["left", "Left"], ["right", "Right"]] as const).map(([id, text]) => (
-              <button key={id} role="tab" aria-selected={prefs.sidebar === id} type="button" className="segmented-item" onClick={() => update({ sidebar: id })}>{text}</button>
+              <button key={id} role="tab" aria-selected={prefs.sidebar === id} type="button" className="segmented-item" onClick={() => update({ sidebar: id })}>{t(text)}</button>
             ))}
           </div>
         </div>
         <div style={row(true)}>
-          <Label title="Reduce motion" sub="Disable panel transitions and orbital launch animation." />
-          <button type="button" role="switch" aria-checked={prefs.reduceMotion} aria-label="Reduce motion" className="toggle"
+          <Label title={t("Reduce motion")} sub={t("Turn off panel transitions and the startup animation.")} />
+          <button type="button" role="switch" aria-checked={prefs.reduceMotion} aria-label={t("Reduce motion")} className="toggle"
             onClick={() => update({ reduceMotion: !prefs.reduceMotion })}>
             <span className="toggle-knob" />
           </button>
@@ -106,14 +107,14 @@ export function Appearance() {
       </section>
 
       <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        <span style={{ fontSize: 12, fontWeight: 500, color: "var(--text-muted)" }}>Live preview</span>
+        <span style={{ fontSize: 12, fontWeight: 500, color: "var(--text-muted)" }}>{t("Live preview")}</span>
         <div className="panel" style={{ padding: "14px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
             <span className="provider-chip"><span className="dot-6" style={{ background: "var(--provider-codex)" }} /><span>Codex</span></span>
-            <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>Sample task</span>
-            <span className="font-mono tabular-nums" style={{ fontSize: 12, color: "var(--text-muted)" }}>14.2s</span>
+            <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>{t("Sample task")}</span>
+            <span className="font-mono tabular-nums" style={{ fontSize: 12, color: "var(--text-muted)" }}>{(14.2).toLocaleString(locale(), { style: "unit", unit: "second" })}</span>
           </div>
-          <button type="button" className="btn btn-primary" tabIndex={-1}>Run task</button>
+          <button type="button" className="btn btn-primary" tabIndex={-1}>{t("Run task")}</button>
         </div>
       </section>
     </div>

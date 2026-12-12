@@ -1,3 +1,4 @@
+import { t } from "@/state/i18n";
 import { Blocks, BookOpenText, Cable, Cpu, FolderCog, Lightbulb, Network, SlidersHorizontal, Workflow, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Icon } from "../ui/Icon";
@@ -75,7 +76,7 @@ export function Sidebar(p: Props) {
   const go = (t: NavTarget) => { p.setOverlay(false); p.go(t); };
   return (
     <>
-      <ResizablePanel label="Sidebar" className={`sidebar${p.overlay ? " is-overlay" : ""}`} edge={p.side === "right" ? "left" : "right"}
+      <ResizablePanel label={t("Sidebar")} className={`sidebar${p.overlay ? " is-overlay" : ""}`} edge={p.side === "right" ? "left" : "right"}
         min={208} max={440} hidden={p.collapsed && !p.overlay}>
         <div style={{ display: "flex", flexDirection: "column", minHeight: 0, flex: 1 }}>
           <div style={{ height: 48, padding: "0 12px", borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
@@ -84,7 +85,7 @@ export function Sidebar(p: Props) {
               <span style={{ fontSize: 14, fontWeight: 600, color: "var(--text-primary)" }}>Phobos</span>
             </button>
             <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
-              <button type="button" aria-label="Collapse sidebar" className="btn btn-ghost btn-icon"
+              <button type="button" aria-label={t("Collapse sidebar")} className="btn btn-ghost btn-icon"
                 onClick={() => (p.overlay ? p.setOverlay(false) : p.setCollapsed(true))}>
                 <Icon name="panel-left" />
               </button>
@@ -93,15 +94,15 @@ export function Sidebar(p: Props) {
 
           <div className="sidebar-body">
             <div className="scroll-area" style={{ padding: "12px 8px" }}>
-              <nav aria-label="Primary" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                {NAV.map(([t, label, icon]) => (
-                  <NavRow key={t} on={() => t === "chat" ? (p.setOverlay(false), p.newChat()) : go(t)} active={p.active === t} icon={<Icon name={icon} />}>{label}</NavRow>
+              <nav aria-label={t("Primary")} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                {NAV.map(([target, label, icon]) => (
+                  <NavRow key={target} on={() => target === "chat" ? (p.setOverlay(false), p.newChat()) : go(target)} active={p.active === target} icon={<Icon name={icon} />}>{t(label)}</NavRow>
                 ))}
               </nav>
 
-              <div className="section-label">Projects</div>
+              <div className="section-label">{t("Projects")}</div>
               {p.recent.length === 0 ? (
-                <div style={{ padding: "4px 8px", fontSize: 13, color: "var(--text-muted)" }}>No projects yet</div>
+                <div style={{ padding: "4px 8px", fontSize: 13, color: "var(--text-muted)" }}>{t("No projects yet")}</div>
               ) : (
                 <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
                   {p.recent.map((r) => (
@@ -113,11 +114,11 @@ export function Sidebar(p: Props) {
 
               {p.project && (
                 <>
-                  <div className="recent-chats-heading"><span className="section-label">Recent</span><button type="button" className="recent-chat-action" aria-label="New chat" title="New chat" onClick={() => { p.setOverlay(false); p.newChat(); }}><Icon name="plus" size={14} /></button></div>
-                  {p.chats.length === 0 ? <div style={{ padding: "4px 8px", fontSize: 13, color: "var(--text-muted)" }}>No chats yet</div> : p.chats.map((chat) => (
+                  <div className="recent-chats-heading"><span className="section-label">{t("Recent")}</span><button type="button" className="recent-chat-action" aria-label={t("New chat")} title={t("New chat")} onClick={() => { p.setOverlay(false); p.newChat(); }}><Icon name="plus" size={14} /></button></div>
+                  {p.chats.length === 0 ? <div style={{ padding: "4px 8px", fontSize: 13, color: "var(--text-muted)" }}>{t("No chats yet")}</div> : p.chats.map((chat) => (
                     <div key={chat.key} className={`recent-chat${p.activeChat === chat.key && p.active === "chat" ? " is-active" : ""}`}>
                       <button type="button" className="recent-chat-open" aria-current={p.activeChat === chat.key && p.active === "chat" ? "page" : undefined} title={chat.title} onClick={() => { p.setOverlay(false); p.openChat(chat.key); }}>{chat.title}</button>
-                      <Menu label={`Options for ${chat.title}`} triggerClassName="recent-chat-action" triggerContent={<Icon name="more-horizontal" size={16} />} items={[{ label: "Delete chat", danger: true, disabled: chat.running, onSelect: () => p.deleteChat(chat.key) }]} />
+                      <Menu label={t("Options for {0}", chat.title)} triggerClassName="recent-chat-action" triggerContent={<Icon name="more-horizontal" size={16} />} items={[{ label: t("Delete chat"), danger: true, disabled: chat.running, onSelect: () => p.deleteChat(chat.key) }]} />
                     </div>
                   ))}
                 </>
@@ -125,11 +126,11 @@ export function Sidebar(p: Props) {
             </div>
 
             <details className="sidebar-setup" open>
-              <summary><SlidersHorizontal size={15} />Agent setup<Icon name="chevron-down" size={14} /></summary>
-              <nav aria-label="Agent setup">
+              <summary><SlidersHorizontal size={15} />{t("Agent setup")}<Icon name="chevron-down" size={14} /></summary>
+              <nav aria-label={t("Agent setup")}>
                 {setup.map(([page, label, Glyph, count]) => (
                   <button type="button" className="nav-row" key={page} onClick={() => { p.setOverlay(false); p.openSettings(page); }}>
-                    <Glyph size={15} aria-hidden="true" /><span style={ellipsis}>{label}</span>
+                    <Glyph size={15} aria-hidden="true" /><span style={ellipsis}>{t(label)}</span>
                     {count !== undefined && count > 0 && <small className="tabular-nums">{count}</small>}
                   </button>
                 ))}
@@ -143,30 +144,30 @@ export function Sidebar(p: Props) {
             <Avatar user={p.user} />
             <div>
               <div style={{ fontSize: 13, fontWeight: 500 }}>{p.user}</div>
-              <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Local profile</div>
+              <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{t("Local profile")}</div>
             </div>
           </div>
-          <button type="button" aria-label="Settings" className="btn btn-ghost btn-icon" onClick={() => go("settings")}>
+          <button type="button" aria-label={t("Settings")} className="btn btn-ghost btn-icon" onClick={() => go("settings")}>
             <Icon name="settings" />
           </button>
         </div>
       </ResizablePanel>
 
-      <aside className={`rail${p.collapsed ? " is-forced" : ""}`} aria-label="Primary rail">
+      <aside className={`rail${p.collapsed ? " is-forced" : ""}`} aria-label={t("Primary rail")}>
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6 }}>
-          <button type="button" title="Expand sidebar" aria-label="Expand sidebar" className="rail-btn"
+          <button type="button" title={t("Expand sidebar")} aria-label={t("Expand sidebar")} className="rail-btn"
             onClick={() => (p.collapsed ? p.setCollapsed(false) : p.setOverlay(true))}>
             <Mark />
           </button>
           <div style={{ width: 24, height: 1, background: "var(--border)", margin: "2px 0" }} />
-          {NAV.map(([t, label, icon]) => (
-            <button key={t} type="button" title={label} aria-label={label} className={`rail-btn${p.active === t ? " is-active" : ""}`} onClick={() => t === "chat" ? (p.setOverlay(false), p.newChat()) : go(t)}>
+          {NAV.map(([target, label, icon]) => (
+            <button key={target} type="button" title={t(label)} aria-label={t(label)} className={`rail-btn${p.active === target ? " is-active" : ""}`} onClick={() => target === "chat" ? (p.setOverlay(false), p.newChat()) : go(target)}>
               <Icon name={icon} />
             </button>
           ))}
         </div>
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8 }}>
-          <button type="button" title="Settings" aria-label="Settings" className="rail-btn" onClick={() => go("settings")}>
+          <button type="button" title={t("Settings")} aria-label={t("Settings")} className="rail-btn" onClick={() => go("settings")}>
             <Icon name="settings" />
           </button>
           <Avatar user={p.user} size={30} />

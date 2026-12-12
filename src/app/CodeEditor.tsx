@@ -1,3 +1,4 @@
+import { t } from "@/state/i18n";
 import { useEffect, useRef } from "react";
 import * as monaco from "monaco-editor/editor/editor.api";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
@@ -35,6 +36,7 @@ export function CodeEditor({ workspace, project, change, save }: {
   const models = useRef(new Map<string, { model: monaco.editor.ITextModel; draftVersion?: number }>());
   const positions = useRef(new Map<string, monaco.editor.ICodeEditorViewState>());
   const prefs = usePrefs();
+  const ariaLabel = t("Code editor");
   const actions = useRef({ save, change, active: workspace.active });
   actions.current = { save, change, active: workspace.active };
 
@@ -63,7 +65,7 @@ export function CodeEditor({ workspace, project, change, save }: {
     setTheme();
     const editor = monaco.editor.create(host.current!, {
       model: null, theme: "phobos", fontFamily: `"${prefs.editorFont}", monospace`, fontSize: prefs.fontSize, lineHeight: Math.round(prefs.fontSize * 1.55),
-      automaticLayout: true, scrollBeyondLastLine: false, bracketPairColorization: { enabled: false }, ariaLabel: "Code editor", minimap: { enabled: true, renderCharacters: false },
+      automaticLayout: true, scrollBeyondLastLine: false, bracketPairColorization: { enabled: false }, ariaLabel, minimap: { enabled: true, renderCharacters: false },
     });
     instance.current = editor;
     const observer = new MutationObserver(setTheme);
@@ -88,8 +90,8 @@ export function CodeEditor({ workspace, project, change, save }: {
   }, []);
 
   useEffect(() => {
-    instance.current?.updateOptions({ fontFamily: `"${prefs.editorFont}", monospace`, fontSize: prefs.fontSize, lineHeight: Math.round(prefs.fontSize * 1.55) });
-  }, [prefs.editorFont, prefs.fontSize]);
+    instance.current?.updateOptions({ ariaLabel, fontFamily: `"${prefs.editorFont}", monospace`, fontSize: prefs.fontSize, lineHeight: Math.round(prefs.fontSize * 1.55) });
+  }, [ariaLabel, prefs.editorFont, prefs.fontSize]);
 
   useEffect(() => {
     const editor = instance.current;

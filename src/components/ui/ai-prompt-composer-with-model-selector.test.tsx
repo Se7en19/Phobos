@@ -12,7 +12,7 @@ test("el selector distingue el modo de acceso del modelo automático y separa el
     mode={{ provider: "claude", access: "plan", trusted: true, busy: false, change: vi.fn(), review: vi.fn() }}
     model={{ provider: "claude", model: "b", prefs, updatePrefs: vi.fn(), ready: () => true, auto: true, disabled: false, pick: vi.fn(), setAuto: vi.fn() }}
     onDictate={vi.fn()} onSubmit={vi.fn()} onAttach={vi.fn()} canSend />);
-  expect(html).toContain('aria-label="Modo · Plan"');
+  expect(html).toContain('aria-label="Mode · Plan"');
   expect(html).toContain('aria-label="Model: Claude Code Auto"');
   expect(html).toContain('aria-label="Attach files"');
   expect(html).toContain('aria-label="Send task"');
