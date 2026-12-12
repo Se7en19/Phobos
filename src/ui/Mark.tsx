@@ -1,64 +1,78 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
-// Marca de Phobos, reconstruida con el motor de Hairline: un tambor para el planeta,
-// una órbita inclinada y una luna facetada que se oculta tras el planeta al pasar por detrás.
-// Proyección isométrica 2:1 (la cámara de Hairline): x = (X-Y)·cos45·S, y = (X+Y)·sin45·0.5·S − Z·S.
-const S = 0.8, CX = 56, CY = 62, RP = 34, HP = 10, RO = 62, ZC = 13, TILT = 0.3, MOON = 6.5;
-const REST = (-35 * Math.PI) / 180;
-const pt = (x: number, y: number, z: number): [number, number] => [
-  CX + (x - y) * 0.7071 * S,
-  CY + (x + y) * 0.35355 * S - z * S,
-];
-const lift = (t: number) => ZC + (TILT * RO * (Math.cos(t) - Math.sin(t))) / Math.SQRT2;
-const onTrack = (t: number) => pt(RO * Math.cos(t), RO * Math.sin(t), lift(t));
-const arc = (a0: number) =>
-  Array.from({ length: 41 }, (_, i) => onTrack(a0 + (i / 40) * Math.PI).map((n) => n.toFixed(2)).join(" "))
-    .map((p, i) => (i ? "L" : "M") + p)
-    .join("");
-const HEX = Array.from({ length: 6 }, (_, i) => {
-  const a = (Math.PI / 3) * i + Math.PI / 6;
-  return [MOON * Math.cos(a), MOON * Math.sin(a) * 1.0] as const;
-});
-const HEX_PTS = HEX.map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(" ");
+// La órbita es una elipse inclinada. La luna comparte su proyección y cambia de plano en los extremos.
+const REST = -0.72;
+const RX = 47, RY = 27, TILT = -0.42;
+const orbit = (angle: number) => {
+  const x = RX * Math.cos(angle);
+  return [56 + x, 52 + RY * Math.sin(angle) + TILT * x];
+};
+const back = `M-${RX} 0 A${RX} ${RY} 0 0 1 ${RX} 0`;
+const front = `M${RX} 0 A${RX} ${RY} 0 0 1 -${RX} 0`;
+const projection = `matrix(1 ${TILT} 0 1 56 52)`;
 
-const ease = (p: number) => 1 - (1 - p) ** 3;
-
-// El frente de la órbita es la mitad cuyo x+y es mayor (más cerca de la cámara).
-function Scene({ angle, draw = 1, animated = false, k = 1 }: { angle: number; draw?: number; animated?: boolean; k?: number }) {
-  const [mx, my] = onTrack(angle);
-  const behind = Math.cos(angle) + Math.sin(angle) < 0;
+function Scene({ angle, draw, size }: { angle: number; draw?: number; size: number }) {
+  const id = useId();
+  const [mx, my] = orbit(angle);
+  const behind = Math.sin(angle) < 0;
+  const tiny = size < 28;
+  const weight = Math.max(4, 134 / size);
   const moon = (
-    <g transform={`translate(${mx.toFixed(2)} ${my.toFixed(2)})`}>
-      <polygon points={HEX_PTS} fill="var(--accent)" />
-      <path d={`M${HEX[1][0]} ${HEX[1][1]} L0 0 L${HEX[3][0]} ${HEX[3][1]} M0 0 L${HEX[5][0]} ${HEX[5][1]}`} stroke="var(--bg)" strokeWidth="0.8" opacity="0.5" fill="none" />
+    <g stroke="none" transform={`translate(${mx.toFixed(2)} ${my.toFixed(2)}) scale(${tiny ? 1.16 : 1})`}>
+      <path d="M0 -10 8.66 -5V5L0 10 -8.66 5V-5Z" fill={tiny ? "var(--accent-hover)" : "var(--accent)"} />
+      {!tiny && <>
+        <path d="M0 -10 8.66 -5 0 0 -8.66 -5Z" fill="#ffebd1" opacity=".70" />
+        <path d="M-8.66 -5 0 0V10L-8.66 5Z" fill="#ffce9d" opacity=".38" />
+      </>}
     </g>
   );
-  const track = { stroke: "var(--accent)", strokeWidth: 1.25 * k, fill: "none" };
-  const dash = animated ? { pathLength: 1, strokeDasharray: 1, strokeDashoffset: 1 - draw } : {};
+  const dash = draw === undefined ? {} : { pathLength: 1, strokeDasharray: 1, strokeDashoffset: 1 - draw };
   return (
     <>
-      <path d={arc((135 * Math.PI) / 180)} {...track} {...dash} />
-      {behind && moon}
-      <g stroke="var(--border-strong)" strokeWidth={1.5 * k} fill="var(--bg)" strokeLinejoin="round">
-        <ellipse cx={CX} cy={CY + HP * S} rx={RP * S} ry={RP * S * 0.5} />
-        <path d={`M${CX - RP * S} ${CY} V${CY + HP * S} M${CX + RP * S} ${CY} V${CY + HP * S}`} />
-        <ellipse cx={CX} cy={CY} rx={RP * S} ry={RP * S * 0.5} />
+      <defs>
+        <linearGradient id={id + "-ring"} gradientUnits="userSpaceOnUse" x1={-RX} x2={RX}>
+          <stop stopColor="var(--accent)" />
+          <stop offset=".56" stopColor="var(--accent-hover)" />
+          <stop offset="1" stopColor="color-mix(in srgb, var(--accent-hover) 55%, #ffbc71)" />
+        </linearGradient>
+        <radialGradient id={id + "-sphere"} cx=".30" cy=".235" r=".845">
+          <stop stopColor="#f4f7ff" />
+          <stop offset=".32" stopColor="#c3cedf" />
+          <stop offset=".62" stopColor="#8191aa" />
+          <stop offset=".84" stopColor="#39455d" />
+          <stop offset="1" stopColor="#253048" />
+        </radialGradient>
+        <radialGradient id={id + "-rim"} cx=".5" cy=".5" r=".5">
+          <stop offset=".79" stopColor="#f5ac7b" stopOpacity="0" />
+          <stop offset=".94" stopColor="#f5ac7b" stopOpacity=".10" />
+          <stop offset="1" stopColor="#ffd2a6" stopOpacity=".4" />
+        </radialGradient>
+        <clipPath id={id + "-planet"}><circle cx="56" cy="52" r="32" /></clipPath>
+      </defs>
+      <g strokeLinecap="round" strokeWidth={weight} stroke={`url(#${id}-ring)`}>
+        <path transform={projection} d={back} {...dash} />
+        {behind && moon}
+        <g stroke="none" clipPath={`url(#${id}-planet)`}>
+          <rect x="24" y="20" width="64" height="64" fill={`url(#${id}-sphere)`} />
+          <rect x="24" y="20" width="64" height="64" fill={`url(#${id}-rim)`} />
+          <path transform={`translate(0 2) ${projection}`} d={front} {...dash} stroke="#0b0d11" opacity=".42" />
+        </g>
+        <path transform={projection} d={front} {...dash} />
       </g>
-      <path d={arc((-45 * Math.PI) / 180)} {...track} {...dash} />
       {!behind && moon}
     </>
   );
 }
 
-export function Mark({ size = 16 }: { size?: number }) {
+export function Mark({ size = 20 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 -3 112 112" fill="none" aria-hidden="true">
-      <Scene angle={REST} k={Math.max(1, 112 / size / 1.6)} />
+      <Scene angle={REST} size={size} />
     </svg>
   );
 }
 
-// Arranque (1.5 s): la órbita se dibuja y la luna entra por detrás, da tres cuartos de vuelta y se queda en su sitio.
+// Al arrancar, la luna recorre tres cuartos de vuelta hasta la posición del logo estático.
 export function SplashMark() {
   const [p, setP] = useState(() => (matchMedia("(prefers-reduced-motion: reduce)").matches ? 1 : 0));
   useEffect(() => {
@@ -73,10 +87,10 @@ export function SplashMark() {
     id = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(id);
   }, []);
-  const angle = REST - (1 - ease(p)) * Math.PI * 1.5;
+  const angle = REST - (1 - p) ** 3 * Math.PI * 1.5;
   return (
-    <svg width="224" height="160" viewBox="0 14 112 80" fill="none" aria-label="Phobos mark">
-      <Scene angle={angle} draw={Math.min(1, p * 2)} animated />
+    <svg width="224" height="160" viewBox="-11.2 5 134.4 96" fill="none" aria-label="Phobos mark">
+      <Scene angle={angle} draw={Math.min(1, p * 2)} size={224} />
     </svg>
   );
 }
