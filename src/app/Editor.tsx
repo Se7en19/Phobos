@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { listFiles, readDocument, saveDocument, type FileEntry } from "../ipc";
 import { markSaved, type Workspace } from "../state/editor";
-import type { ChatState } from "../state/chat";
+import { publishingGit, type ChatState } from "../state/chat";
 import { providerColor, providerNames, type ProviderId } from "../ipc";
 import { tildePath, type Project } from "../state/projects";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -93,7 +93,7 @@ function FileChat({ chat, file, provider, ask, stop, close }: { chat: ChatState;
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 6px 6px 14px", borderRadius: "var(--radius-card)", background: "var(--surface-low)", border: "1px solid var(--border)" }}>
           <input aria-label="Ask about this file" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={file ? `Ask about ${basename(file)}…` : "Ask about this project…"}
             style={{ flex: 1, minWidth: 0, border: 0, background: "transparent", color: "var(--text-primary)", font: "inherit", fontSize: 13, outline: "none" }} />
-          {busy ? <button type="button" className="btn btn-secondary btn-icon" aria-label="Stop" onClick={stop}><Icon name="square" size={14} /></button>
+          {busy ? <button type="button" className="btn btn-secondary btn-icon" aria-label="Stop" disabled={publishingGit(chat)} onClick={stop}><Icon name="square" size={14} /></button>
             : <button type="submit" className="btn btn-primary btn-icon" aria-label="Send" style={{ borderRadius: 9999 }} disabled={!draft.trim()}><Icon name="arrow-up" size={14} /></button>}
         </div>
       </form>

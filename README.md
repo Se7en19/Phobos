@@ -50,7 +50,9 @@ Las reglas aprobadas se envían con cada turno. Una skill compartida se seleccio
 
 Phobos utiliza las sesiones y la autenticación de los CLI instalados. Las solicitudes y los archivos que el agente lea pueden enviarse al proveedor elegido o a las herramientas que configures. El historial del chat, las preferencias y los proyectos recientes se guardan localmente en el almacenamiento de la aplicación; las imágenes pegadas se guardan en su caché.
 
-En el chat de Codex puedes escoger entre lectura y edición del espacio de trabajo. Las tareas del tablero se inician en sesiones separadas de planificación o lectura. Revisa los permisos y las herramientas de cada proveedor antes de ejecutar tareas en un proyecto.
+Los agentes de Chat y Editor arrancan en modo de edición por defecto. Puedes cambiar el modo de cada proveedor desde Chat. Claude Code requiere **Trust project** para la edición automática. Las tareas del tablero se inician en sesiones separadas de planificación o lectura. Revisa los permisos y las herramientas de cada proveedor antes de ejecutar tareas en un proyecto.
+
+Para publicar el trabajo desde Chat, envía **haz commit y push** o **/commit-push Mensaje del commit**. Phobos muestra los archivos y la rama remota antes de publicar con tus credenciales locales de Git. Si ya preparaste archivos con `git add`, el commit incluye esa selección. Si el push falla después del commit, **/push** vuelve a intentar la publicación de los commits locales.
 
 ## Desarrollo
 

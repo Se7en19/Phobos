@@ -1,0 +1,375 @@
+use crate::providers::{git, git_bytes};
+use std::{collections::BTreeSet, ffi::OsStr, os::unix::ffi::OsStrExt, path::Path, sync::Mutex};
+use tauri::AppHandle;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+
+static PUBLISHING: Mutex<()> = Mutex::new(());
+
+#[derive(Debug, PartialEq, Eq)]
+struct Publish {
+    root: String,
+    branch: String,
+    head: Option<String>,
+    remote: String,
+    url: String,
+    destination: String,
+    status: Vec<u8>,
+}
+
+impl Publish {
+    fn read(path: &str) -> Result<Self, String> {
+        let root = line(path, &["rev-parse", "--show-toplevel"])?;
+        let branch = line(&root, &["symbolic-ref", "-q", "HEAD"])
+            .ok()
+            .filter(|branch| branch.starts_with("refs/heads/"))
+            .ok_or("Switch to a local branch before publishing.")?;
+        let head = line(&root, &["rev-parse", "--verify", "HEAD"]).ok();
+        let name = branch.trim_start_matches("refs/heads/");
+        let config = |key: &str| {
+            line(&root, &["config", "--get", key])
+                .ok()
+                .filter(|value| !value.is_empty())
+        };
+        let upstream = config(&format!("branch.{name}.remote")).filter(|remote| remote != ".");
+        let remotes = git(&root, &["remote"])?;
+        let remote = config(&format!("branch.{name}.pushRemote"))
+            .or_else(|| config("remote.pushDefault"))
+            .or_else(|| upstream.clone())
+            .or_else(|| {
+                remotes
+                    .lines()
+                    .find(|remote| *remote == "origin")
+                    .map(str::to_owned)
+            })
+            .or_else(|| {
+                let mut names = remotes.lines();
+                let first = names.next()?;
+                names.next().is_none().then(|| first.to_owned())
+            })
+            .ok_or("Configure a push remote for this branch before publishing.")?;
+        if !remotes.lines().any(|name| name == remote) {
+            return Err("The configured push remote does not exist.".into());
+        }
+        let url = line(
+            &root,
+            &["remote", "get-url", "--push", "--all", "--", &remote],
+        )?;
+        if url.is_empty() || url.contains('\n') {
+            return Err("Publishing requires a single push URL for the remote.".into());
+        }
+        let destination = upstream
+            .filter(|upstream| upstream == &remote)
+            .and_then(|_| config(&format!("branch.{name}.merge")))
+            .unwrap_or_else(|| branch.clone());
+        if !destination.starts_with("refs/heads/") {
+            return Err("The push destination must be a branch.".into());
+        }
+        git(&root, &["check-ref-format", &destination])?;
+        for marker in [
+            "MERGE_HEAD",
+            "CHERRY_PICK_HEAD",
+            "REVERT_HEAD",
+            "rebase-apply",
+            "rebase-merge",
+            "sequencer",
+        ] {
+            let location = line(
+                &root,
+                &["rev-parse", "--path-format=absolute", "--git-path", marker],
+            )?;
+            if Path::new(&location).exists() {
+                return Err(
+                    "Finish the Git operation already in progress before publishing.".into(),
+                );
+            }
+        }
+        if !git(&root, &["ls-files", "--unmerged"])?.is_empty() {
+            return Err("Resolve Git conflicts before publishing.".into());
+        }
+        let status = git_bytes(
+            &root,
+            [
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--no-renames",
+                "--untracked-files=all",
+                "--ignore-submodules=dirty",
+            ],
+        )?;
+        if head.is_none() && status.is_empty() {
+            return Err("There are no files to commit or commits to push.".into());
+        }
+        Ok(Self {
+            root,
+            branch,
+            head,
+            remote,
+            url,
+            destination,
+            status,
+        })
+    }
+
+    fn entries(&self) -> impl Iterator<Item = &[u8]> {
+        self.status
+            .split(|byte| *byte == 0)
+            .filter(|entry| entry.len() > 3)
+    }
+
+    fn has_staged(&self) -> bool {
+        self.entries().any(|entry| !matches!(entry[0], b' ' | b'?'))
+    }
+
+    fn files(&self) -> impl Iterator<Item = &[u8]> {
+        let staged = self.has_staged();
+        self.entries()
+            .filter(move |entry| !staged || !matches!(entry[0], b' ' | b'?'))
+            .map(|entry| &entry[3..])
+    }
+
+    fn target(&self) -> String {
+        format!(
+            "{}/{}",
+            self.remote,
+            self.destination.trim_start_matches("refs/heads/")
+        )
+    }
+
+    fn preview(&self, message: Option<&str>) -> String {
+        let files = self.files().collect::<Vec<_>>();
+        let changes = if let Some(message) = message.filter(|_| !files.is_empty()) {
+            let scope = if self.has_staged() {
+                "staged files"
+            } else {
+                "changed files"
+            };
+            let mut shown = files
+                .iter()
+                .take(20)
+                .map(|file| String::from_utf8_lossy(file).escape_debug().to_string())
+                .collect::<Vec<_>>()
+                .join("\n");
+            if files.len() > 20 {
+                shown.push_str(&format!("\n… and {} more", files.len() - 20));
+            }
+            format!(
+                "Commit {} {scope} and push the branch.\n\nCommit message: {message}\n\n{shown}",
+                files.len()
+            )
+        } else {
+            "Push the current commit and any unpublished commits on this branch.".to_owned()
+        };
+        format!(
+            "Repository: {}\nBranch: {}\nDestination: {}\n\n{changes}",
+            self.root,
+            self.branch.trim_start_matches("refs/heads/"),
+            self.target()
+        )
+    }
+
+    fn execute(&self, message: Option<&str>) -> Result<String, String> {
+        if &Self::read(&self.root)? != self {
+            return Err("The branch, remote, or changed files differ from the preview. Run Commit and Push again.".into());
+        }
+        let mut committed = false;
+        let commit = if let Some(message) = message.filter(|_| !self.status.is_empty()) {
+            let files: BTreeSet<_> = self.files().collect();
+            if !self.has_staged() {
+                let args = ["--literal-pathspecs", "add", "-A", "--"]
+                    .map(OsStr::new)
+                    .into_iter()
+                    .chain(files.iter().map(|file| OsStr::from_bytes(file)));
+                git_bytes(&self.root, args).map_err(|err| format!("Staging failed: {err}"))?;
+            }
+            if line(&self.root, &["symbolic-ref", "-q", "HEAD"]).as_deref()
+                != Ok(self.branch.as_str())
+                || line(&self.root, &["rev-parse", "--verify", "HEAD"]).ok() != self.head
+            {
+                return Err("The branch changed during staging. Review the staged changes before publishing.".into());
+            }
+            let staged = git_bytes(
+                &self.root,
+                ["diff", "--cached", "--no-renames", "--name-only", "-z"],
+            )?;
+            if paths(&staged) != files {
+                return Err(
+                    "The staged files changed after the preview. Review them before publishing."
+                        .into(),
+                );
+            }
+            git(&self.root, &["commit", "-m", message])
+                .map_err(|err| format!("Commit failed: {err}"))?;
+            committed = true;
+            let commit = line(&self.root, &["rev-parse", "--verify", &self.branch])?;
+            let parents = line(&self.root, &["rev-list", "--parents", "-n", "1", &commit])?;
+            let committed_files = git_bytes(
+                &self.root,
+                [
+                    "diff-tree",
+                    "--root",
+                    "--no-renames",
+                    "--name-only",
+                    "--no-commit-id",
+                    "-r",
+                    "-z",
+                    &commit,
+                ],
+            )?;
+            if !parents.split_whitespace().skip(1).eq(self.head.as_deref())
+                || paths(&committed_files) != files
+            {
+                return Err(format!("Local commit `{commit}` was saved. The commit differs from the preview. Review it before pushing."));
+            }
+            commit
+        } else {
+            self.head.clone().ok_or("There is no commit to push.")?
+        };
+        let target = self.target();
+        let summary = if committed {
+            format!("Created commit `{commit}`.")
+        } else {
+            format!("Local commit `{commit}` is ready.")
+        };
+        let remote_url = line(
+            &self.root,
+            &["remote", "get-url", "--push", "--all", "--", &self.remote],
+        );
+        if !matches!(remote_url, Ok(url) if url == self.url) {
+            return Err(format!(
+                "{summary} The push URL changed. Run Commit and Push again."
+            ));
+        }
+        let refspec = format!("{commit}:{}", self.destination);
+        git(&self.root, &["push", "--no-mirror", "--no-follow-tags", "--recurse-submodules=no", "--", &self.remote, &refspec])
+            .map_err(|err| format!("{summary} Push to {target} failed: {}\n\nUse `/push` to retry without creating another commit.", err.replace(&self.url, &self.remote)))?;
+        Ok(format!("{summary} Pushed to `{target}`."))
+    }
+}
+
+fn line(path: &str, args: &[&str]) -> Result<String, String> {
+    git(path, args).map(|value| value.trim_end_matches('\n').to_owned())
+}
+
+fn paths(output: &[u8]) -> BTreeSet<&[u8]> {
+    output
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+        .collect()
+}
+
+#[tauri::command]
+pub async fn git_commit_push(
+    app: AppHandle,
+    path: String,
+    message: Option<String>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _publishing = PUBLISHING
+            .try_lock()
+            .map_err(|_| "A Git publish is already running.")?;
+        drop(crate::editor::project_root(&path)?);
+        let message = message.as_deref().map(str::trim);
+        if message.is_some_and(|message| {
+            message.is_empty()
+                || message.chars().count() > 200
+                || message.chars().any(char::is_control)
+        }) {
+            return Err("Use a commit message of 1 to 200 characters on one line.".into());
+        }
+        let publish = Publish::read(&path)?;
+        if message.is_none() && publish.head.is_none() {
+            return Err("Create a commit before pushing.".into());
+        }
+        let approved = app
+            .dialog()
+            .message(publish.preview(message))
+            .title("Publish Git changes")
+            .buttons(MessageDialogButtons::OkCancelCustom(
+                "Publish".into(),
+                "Cancel".into(),
+            ))
+            .blocking_show();
+        if approved {
+            publish.execute(message)
+        } else {
+            Ok("Publication canceled.".into())
+        }
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    #[test]
+    fn publishes_only_approved_files_and_retries_a_rejected_push() {
+        let folder = std::env::temp_dir().join(format!("phobos-publish-{}", std::process::id()));
+        let repo = folder.join("work");
+        let remote = folder.join("remote.git");
+        fs::create_dir_all(&repo).unwrap();
+        fs::create_dir_all(&remote).unwrap();
+        let local = repo.to_str().unwrap();
+        let destination = remote.to_str().unwrap();
+        git(local, &["init", "-q", "--initial-branch=work"]).unwrap();
+        git(destination, &["init", "-q", "--bare"]).unwrap();
+        git(local, &["config", "user.name", "Phobos Test"]).unwrap();
+        git(local, &["config", "user.email", "phobos@example.invalid"]).unwrap();
+        git(local, &["config", "commit.gpgsign", "false"]).unwrap();
+        git(local, &["remote", "add", "origin", destination]).unwrap();
+        git(local, &["config", "branch.work.remote", "origin"]).unwrap();
+        git(local, &["config", "branch.work.merge", "refs/heads/review"]).unwrap();
+        fs::write(repo.join("first file"), "first").unwrap();
+        let plan = Publish::read(local).unwrap();
+        assert!(plan.preview(Some("Initial commit")).contains("first file"));
+        let late = repo.join("added after review");
+        fs::write(&late, "do not publish automatically").unwrap();
+        assert!(plan
+            .execute(Some("Initial commit"))
+            .unwrap_err()
+            .contains("differ from the preview"));
+        assert!(git(local, &["diff", "--cached", "--name-only"])
+            .unwrap()
+            .is_empty());
+        fs::remove_file(late).unwrap();
+        plan.execute(Some("Initial commit")).unwrap();
+        assert_eq!(
+            line(local, &["rev-parse", "HEAD"]).unwrap(),
+            line(destination, &["rev-parse", "refs/heads/review"]).unwrap()
+        );
+
+        fs::write(repo.join("first file"), "second").unwrap();
+        git(local, &["add", "first file"]).unwrap();
+        fs::write(repo.join("unrelated"), "keep outside the commit").unwrap();
+        let reject = remote.join("hooks/pre-receive");
+        fs::write(&reject, "#!/bin/sh\nexit 1\n").unwrap();
+        fs::set_permissions(&reject, fs::Permissions::from_mode(0o700)).unwrap();
+        let plan = Publish::read(local).unwrap();
+        assert!(!plan.preview(Some("Second commit")).contains("unrelated"));
+        let error = plan.execute(Some("Second commit")).unwrap_err();
+        assert!(
+            error.contains("Created commit") && error.contains("/push"),
+            "{error}"
+        );
+        let commit = line(local, &["rev-parse", "HEAD"]).unwrap();
+        assert_eq!(
+            line(local, &["ls-tree", "-r", "--name-only", "HEAD"]).unwrap(),
+            "first file"
+        );
+
+        fs::remove_file(reject).unwrap();
+        Publish::read(local).unwrap().execute(None).unwrap();
+        assert_eq!(
+            line(destination, &["rev-parse", "refs/heads/review"]).unwrap(),
+            commit
+        );
+        assert_eq!(
+            line(local, &["status", "--porcelain"]).unwrap(),
+            "?? unrelated"
+        );
+        fs::remove_dir_all(folder).unwrap();
+    }
+}

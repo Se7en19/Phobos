@@ -35,6 +35,7 @@ export default function App() {
   const [settingsPage, setSettingsPage] = useState("Connections");
   const [mode, setMode] = useState<"chat" | "editor">(() => (loadPrefs().startMode === "editor" && loadPrefs().openLast && loadCurrent() ? "editor" : "chat"));
   const [editorOpened, setEditorOpened] = useState(() => loadPrefs().startMode === "editor");
+  const [autoEdit, setAutoEdit] = useState<Record<ProviderId, boolean>>({ claude: true, codex: true, opencode: true, command: true });
   const [workspaces, setWorkspaces] = useState<Record<string, Workspace>>({});
   const [taskBoard, setTaskBoard] = useState(false);
   const [chatTerminal, setChatTerminal] = useState(false);
@@ -287,6 +288,7 @@ export default function App() {
           : <div className="chat-workspace">
             <div className="chat-content">
               <Chat key={chatKey} project={project} recent={recent} user={user} branch={branch} refreshBranch={() => project && gitBranch(project.path).then(setBranch)} providers={providers} open={pickFolder} openSettings={(page) => { setSettingsPage(page); setNav("settings"); }}
+                autoEdit={autoEdit} setAutoEdit={(provider, enabled) => setAutoEdit((modes) => ({ ...modes, [provider]: enabled }))}
                 agent={{ chat, trust, hasSharedConfig, skills: skills.filter((skill) => skill.ready).map((skill) => skill.name),
                   onTrust,
                   send: (request, autoEdit) => project && agents.send(project.path, request, autoEdit, storedFp, false, undefined, chatKey),
@@ -303,7 +305,10 @@ export default function App() {
           <Suspense fallback={<div className="editor-welcome" role="status">Loading editor…</div>}>
             <Editor key={projectPath} project={project} workspace={workspace} update={updateWorkspace} openProject={pickFolder} recent={recent} user={user} openRecent={(p) => use(p.path)} goChat={() => setMode("chat")}
               panels={panels} setPanels={setPanels} chat={chat} branch={branch}
-              ask={(prompt) => project && agents.send(project.path, { provider: chat.lastTurn?.provider ?? "claude", prompt }, false, storedFp, false, undefined, chatKey)}
+              ask={(prompt) => {
+                const provider = chat.lastTurn?.provider ?? "claude";
+                if (project) void agents.send(project.path, { provider, prompt }, autoEdit[provider], storedFp, false, undefined, chatKey);
+              }}
               stop={() => project && agents.stop(chatKey)}
               status={`${(chat.turnId ? 1 : 0) + projectTasks.filter((t) => t.status === "running").length} active agents · ${providers?.filter(isReady).length ?? 0} providers connected`} />
           </Suspense>

@@ -12,13 +12,18 @@ export type Tool = { name: string; summary: string; thought?: boolean };
 export type Msg =
   /** text guarda los marcadores [Pasted text #n +k lines]; pasted, su contenido. files e images son rutas. */
   | { role: "user"; text: string; images?: string[]; files?: string[]; pasted?: Record<string, string> }
-  | { role: "assistant"; provider: ProviderId; text: string; tools: Tool[]; status: "streaming" | "done" | "error"; error?: string; costUsd?: number; durationMs?: number };
+  | { role: "assistant"; provider: ProviderId; text: string; tools: Tool[]; status: "streaming" | "done" | "error"; local?: "git"; error?: string; costUsd?: number; durationMs?: number };
 
 /** shown: lo que el chat muestra del turno (texto con marcadores y archivos), no lo que recibe el CLI. */
 export type Shown = { text: string; files: string[]; pasted: Record<string, string> };
 export type TurnRequest = { provider: ProviderId; prompt: string; shown?: Shown; model?: string; effort?: string; images?: string[]; planPath?: string; skill?: string };
 export type ChatState = { messages: Msg[]; sessionId?: string; turnId?: string; lastTurn?: TurnRequest; projectPath?: string; updatedAt?: number };
 export const emptyChat: ChatState = { messages: [] };
+
+export function publishingGit(chat: ChatState) {
+  const message = chat.messages.at(-1);
+  return !!chat.turnId && message?.role === "assistant" && message.local === "git";
+}
 
 /** Los chats antiguos usan la ruta del proyecto como clave. */
 export function projectChats(chats: Record<string, ChatState>, project: string) {
@@ -62,13 +67,13 @@ const userMsg = ({ prompt, shown, images }: TurnRequest): Msg => {
 /** Texto completo del mensaje, con lo pegado en su sitio (para el contexto de otro proveedor). */
 export const fullText = (m: Msg) => (m.role === "user" && m.pasted ? expandPastedText(m.text, m.pasted) : m.text);
 
-export function startTurn(s: ChatState, request: TurnRequest, turnId: string): ChatState {
+export function startTurn(s: ChatState, request: TurnRequest, turnId: string, local?: "git"): ChatState {
   return {
     ...s,
     turnId,
     lastTurn: request,
     sessionId: s.lastTurn?.provider === request.provider ? s.sessionId : undefined,
-    messages: [...s.messages, userMsg(request), { role: "assistant", provider: request.provider, text: "", tools: [], status: "streaming" }],
+    messages: [...s.messages, userMsg(request), { role: "assistant", provider: request.provider, text: "", tools: [], status: "streaming", local }],
   };
 }
 
@@ -101,7 +106,7 @@ export function turnInput(chat: ChatState, request: TurnRequest, retry: boolean)
   // shortcut: recent transcript capped at 16,000 characters, use a summary when longer handoffs need it.
   const context = messages.slice(-12)
     .filter((m) => m.text)
-    .map((m) => `${m.role === "user" ? "User" : providerNames[m.provider]}: ${fullText(m).slice(-4000)}`)
+    .map((m) => `${m.role === "user" ? "User" : m.local === "git" ? "Phobos Git" : providerNames[m.provider]}: ${fullText(m).slice(-4000)}`)
     .join("\n\n").slice(-16000);
   const plan = planPath ? `\nProject plan: ${planPath}\n` : "";
   return { prompt: `Recent conversation for context:\n${context}\n${plan}\nCurrent request:\n${prompt}`, sessionId };

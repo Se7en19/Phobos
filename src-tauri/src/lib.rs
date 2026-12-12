@@ -1,4 +1,5 @@
 mod agent;
+mod command_acp;
 mod attachments;
 mod checkpoint;
 mod editor;
@@ -7,6 +8,7 @@ mod hooks;
 mod mcp;
 mod plugins;
 mod providers;
+mod publish;
 mod terminal;
 mod usage;
 
@@ -28,6 +30,7 @@ pub fn run() {
             providers::git_branch,
             providers::git_branches,
             providers::git_checkout,
+            publish::git_commit_push,
             providers::local_user,
             providers::app_info,
             providers::open_app_folder,

@@ -11,11 +11,12 @@ import { toast } from "../ui/toast";
 import { saveImage, searchFiles, providerNames, isReady, type ProjectConfig, type ProviderId, type ProviderStatus } from "../ipc";
 import { tildePath, type Project } from "../state/projects";
 import type { ChatState, TurnRequest } from "../state/chat";
-import { expandPastedText, preservesPastedMarkers } from "../state/chat";
+import { expandPastedText, preservesPastedMarkers, publishingGit } from "../state/chat";
+import { gitPublishRequest } from "../state/git";
 
 export const chatProviders: ProviderId[] = ["claude", "codex", "opencode", "command"];
 export type Agent = { chat: ChatState; trust: "yes" | "no" | "changed"; hasSharedConfig: boolean; skills: string[]; onTrust: (config: ProjectConfig) => void; send: (request: TurnRequest, autoEdit: boolean) => void; stop: () => void; retry: (autoEdit: boolean) => void };
-export type EditModes = Record<"claude" | "codex", boolean>;
+export type EditModes = Record<ProviderId, boolean>;
 
 const rel = (project: Project, f: string) => (f.startsWith(`${project.path}/`) ? f.slice(project.path.length + 1) : f);
 const baseName = (f: string) => f.slice(f.lastIndexOf("/") + 1);
@@ -50,11 +51,12 @@ export function Composer({ project, recent, user, branch, providers, agent, auto
   const ready = !!info && isReady(info);
   const model = models[provider] ?? (last?.provider === provider ? last.model : undefined) ?? prefs.models[provider]?.model ?? "";
   const claude = provider === "claude";
-  const codex = provider === "codex";
   const approving = !(autoEdit.claude && agent.trust === "yes");
   const handoff = !!last && last.provider !== provider;
   const streaming = !!agent.chat.turnId;
-  const canSend = ready && !streaming && text.trim().length > 0;
+  const publishing = publishingGit(agent.chat);
+  const git = !files.length && !pasted.length && gitPublishRequest(text);
+  const canSend = (ready || !!git) && !streaming && text.trim().length > 0;
   const canSee = provider !== "command";
   const before = text.slice(0, cursor);
   const slash = before.match(/^\/(\S*)$/);
@@ -71,7 +73,9 @@ export function Composer({ project, recent, user, branch, providers, agent, auto
   }, [kind, query, project.path]);
   useEffect(() => { setActiveOption(0); }, [kind, query]);
   const commands = [
-    { label: "/usage", detail: "Account usage", action: "usage" },
+    { label: "/usage", detail: "Account usage", action: "/usage" },
+    { label: "/commit-push", detail: "Commit and publish changes", action: "/commit-push" },
+    { label: "/push", detail: "Publish existing commits", action: "/push" },
     ...["Overview", "Appearance", "Connections", "Models & defaults", "Usage & limits", "Skills", "Plugins", "MCP servers", "Hooks", "Rules", "Project settings"].map((page) => ({ label: page, detail: "Settings", action: `settings:${page}` })),
     ...agent.skills.map((name) => ({ label: `/${name}`, detail: agent.trust === "yes" ? "Project skill" : "Trust project to use", action: `skill:${name}` })),
   ].filter((item) => `${item.label} ${item.detail}`.toLowerCase().includes(query.toLowerCase()));
@@ -85,7 +89,7 @@ export function Composer({ project, recent, user, branch, providers, agent, auto
       if (agent.trust !== "yes") { setDismissed(true); setAskTrust(true); return; }
       setSkill(item.action.slice(6));
     }
-    const replacement = trigger.kind === "mention" ? `@${/\s/.test(item.action) ? `"${item.action}"` : item.action} ` : item.action === "usage" ? "/usage" : "";
+    const replacement = trigger.kind === "mention" ? `@${/\s/.test(item.action) ? `"${item.action}"` : item.action} ` : item.action.startsWith("/") ? item.action : "";
     const next = text.slice(0, trigger.start) + replacement + text.slice(cursor);
     if (!preservesPastedMarkers(text, next, pastedText)) return;
     setText(next); setDismissed(true);
@@ -94,7 +98,9 @@ export function Composer({ project, recent, user, branch, providers, agent, auto
     requestAnimationFrame(() => { area.current?.focus(); area.current?.setSelectionRange(nextCursor, nextCursor); });
   }
   // Solo se avisa cuando algo falla; con el proveedor listo no hay texto.
-  const status = streaming ? "Streaming response…"
+  const status = publishing ? "Publishing Git changes…"
+    : streaming ? "Streaming response…"
+    : git ? ""
     : providers === null ? "Checking providers…"
     : info?.binary && !info.chat_supported ? "Chat requires OpenCode 2.5.1 or a newer 2.x release"
     : ready ? ""
@@ -141,7 +147,7 @@ export function Composer({ project, recent, user, branch, providers, agent, auto
     const expanded = expandPastedText(text, pastedText).trim();
     const refs = files.map((f) => rel(project, f)).map((r) => (/\s/.test(r) ? `"${r}"` : r)).map((r) => (claude ? `@${r}` : r)).join(" ");
     agent.send({ provider, prompt: refs ? `${refs}\n\n${expanded}` : expanded, model: model.trim() || undefined, effort: prefs.models[provider]?.effort, shown: { text: text.trim(), files, pasted: pastedText }, images: canSee && pasted.length ? pasted.map((x) => x.path) : undefined, planPath: handoff ? planPath.trim() || undefined : undefined, skill: agent.trust === "yes" && agent.skills.includes(skill) ? skill : undefined },
-      codex ? autoEdit.codex : claude && !approving);
+      claude ? !approving : autoEdit[provider]);
     setPreview(undefined); pasted.forEach((x) => URL.revokeObjectURL(x.url)); setPasted([]);
     setText(""); setPastedText({}); setFiles([]); setPlanPath(""); setSkill("");
   }
@@ -206,13 +212,13 @@ export function Composer({ project, recent, user, branch, providers, agent, auto
                 <button type="button" className="tray-chip" aria-pressed={!approving} disabled={streaming || agent.trust !== "yes"}
                   title={agent.trust !== "yes" ? "Trust the project to allow Auto" : autoEdit.claude ? "Auto: Claude edits files without asking" : "Ask: Claude only reads until it can ask before each edit"}
                   onClick={() => setAutoEdit("claude", !autoEdit.claude)}>{approving ? "Ask" : "Auto"}</button>
-              ) : codex ? (
-                <select aria-label="Codex permissions" title="Auto: Codex edits the workspace. Read only: it can look but not change files" className="tray-chip" value={autoEdit.codex ? "edit" : "read"} disabled={streaming}
-                  onChange={(e) => setAutoEdit("codex", e.target.value === "edit")}>
+              ) : (
+                <select aria-label={`${providerNames[provider]} permissions`} className="tray-chip" value={autoEdit[provider] ? "edit" : "read"} disabled={streaming}
+                  onChange={(e) => setAutoEdit(provider, e.target.value === "edit")}>
                   <option value="edit">Auto</option>
-                  <option value="read">Read only</option>
+                  <option value="read">{provider === "codex" ? "Read only" : "Plan"}</option>
                 </select>
-              ) : <span className="tray-chip" data-static>Plan</span>}
+              )}
               {agent.trust === "yes" && agent.skills.length > 0 && (
                 <select aria-label="Skill for this turn" className="tray-chip" value={agent.skills.includes(skill) ? skill : ""} disabled={streaming} onChange={(e) => setSkill(e.target.value)}>
                   <option value="">No skill</option>
@@ -224,7 +230,7 @@ export function Composer({ project, recent, user, branch, providers, agent, auto
               <ModelPicker provider={provider} model={model} effort={prefs.models[provider]?.effort} ready={readyId} disabled={streaming}
                 pick={(p, m) => { setSelected(p); setModels((c) => ({ ...c, [p]: m })); }} />
               {streaming ? (
-                <button type="button" className="tray-send" data-stop aria-label="Stop generation" onClick={agent.stop}><Icon name="square" size={14} /></button>
+                <button type="button" className="tray-send" data-stop aria-label="Stop generation" disabled={publishing} onClick={agent.stop}><Icon name="square" size={14} /></button>
               ) : (
                 <button type="button" className="tray-send" aria-label="Send task" disabled={!canSend} onClick={submit}><Icon name="arrow-up" /></button>
               )}

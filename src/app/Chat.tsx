@@ -49,7 +49,7 @@ function Assistant({ m, onRetry }: { m: Extract<Msg, { role: "assistant" }>; onR
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span className="provider-chip"><span className="dot-6" style={{ background: providerColor(m.provider) }} /><span>{providerNames[m.provider]}</span></span>
+          <span className="provider-chip">{m.local === "git" ? "Phobos Git" : <><span className="dot-6" style={{ background: providerColor(m.provider) }} /><span>{providerNames[m.provider]}</span></>}</span>
         </div>
         {m.durationMs !== undefined && <span className="tabular-nums" style={{ fontSize: 12, color: "var(--text-muted)" }}>{fmtSecs(m.durationMs)}</span>}
       </div>
@@ -93,7 +93,7 @@ function Conversation({ agent, autoEdit }: { agent: Agent; autoEdit: boolean }) 
               </div>
             </div>
           ) : (
-            <Assistant key={i} m={m} onRetry={i === n - 1 ? () => agent.retry(autoEdit) : undefined} />
+            <Assistant key={i} m={m} onRetry={i === n - 1 && !m.local ? () => agent.retry(autoEdit) : undefined} />
           ),
         )}
         <div ref={end} />
@@ -102,8 +102,7 @@ function Conversation({ agent, autoEdit }: { agent: Agent; autoEdit: boolean }) 
   );
 }
 
-export function Chat(p: { project: Project | null; recent: Project[]; user: string; branch: string | null; refreshBranch: () => void; providers: ProviderStatus[] | null; agent: Agent; open: () => void; openRecent: (p: Project) => void; openSettings: (page: string) => void }) {
-  const [autoEdit, setAutoEdit] = useState<EditModes>({ claude: false, codex: true });
+export function Chat(p: { project: Project | null; recent: Project[]; user: string; branch: string | null; refreshBranch: () => void; providers: ProviderStatus[] | null; agent: Agent; open: () => void; openRecent: (p: Project) => void; openSettings: (page: string) => void; autoEdit: EditModes; setAutoEdit: (provider: keyof EditModes, enabled: boolean) => void }) {
   const prefs = usePrefs();
   // Una frase por chat nuevo: se elige al montar el estado vacío y no cambia mientras se escribe.
   const [phrase, setPhrase] = useState(() => greet(prefs.profileName.trim() || p.user, undefined, undefined, p.project?.name));
@@ -111,10 +110,9 @@ export function Chat(p: { project: Project | null; recent: Project[]; user: stri
   const wasEmpty = useRef(empty);
   useEffect(() => { if (empty && !wasEmpty.current) setPhrase(greet(prefs.profileName.trim() || p.user, undefined, undefined, p.project?.name)); wasEmpty.current = empty; }, [empty, prefs.profileName, p.user, p.project?.name]);
   if (!p.project) return <NoProject recent={p.recent} user={p.user} open={p.open} openRecent={p.openRecent} />;
-  const composer = <Composer project={p.project} recent={p.recent} user={p.user} branch={p.branch} refreshBranch={p.refreshBranch} openProject={p.openRecent} pickFolder={p.open} providers={p.providers} agent={p.agent} autoEdit={autoEdit} openSettings={p.openSettings}
-    setAutoEdit={(provider, enabled) => setAutoEdit((modes) => ({ ...modes, [provider]: enabled }))} />;
+  const composer = <Composer project={p.project} recent={p.recent} user={p.user} branch={p.branch} refreshBranch={p.refreshBranch} openProject={p.openRecent} pickFolder={p.open} providers={p.providers} agent={p.agent} autoEdit={p.autoEdit} setAutoEdit={p.setAutoEdit} openSettings={p.openSettings} />;
   const lastProvider = p.agent.chat.lastTurn?.provider;
-  const retryAutoEdit = lastProvider === "codex" ? autoEdit.codex : lastProvider === "claude" && autoEdit.claude;
+  const retryAutoEdit = lastProvider !== undefined && p.autoEdit[lastProvider];
   if (!empty) return (<><Conversation agent={p.agent} autoEdit={retryAutoEdit} />{composer}</>);
   // Chat nuevo: la barra queda en el centro y el saludo sobre ella.
   return (

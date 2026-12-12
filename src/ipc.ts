@@ -20,6 +20,7 @@ export const detectProviders = () => invoke<ProviderStatus[]>("detect_providers"
 export const gitBranch = (path: string) => invoke<string | null>("git_branch", { path });
 export const gitBranches = (path: string) => invoke<{ local: string[]; remote: string[] }>("git_branches", { path });
 export const gitCheckout = (path: string, branch: string) => invoke<void>("git_checkout", { path, branch });
+export const gitCommitPush = (path: string, message: string | null) => invoke<string>("git_commit_push", { path, message });
 export const localUser = () => invoke<string>("local_user");
 
 export type ModelOption = { provider: ProviderId; vendor: string; id: string; label: string };

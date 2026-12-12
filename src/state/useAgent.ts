@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { startTurn as ipcStart, stopTurn, providerUsage } from "../ipc";
+import { startTurn as ipcStart, stopTurn, providerUsage, gitCommitPush } from "../ipc";
 import { applyEvent, emptyChat, loadChats, saveChats, startTurn, turnInput, type AgentEvent, type ChatState, type TurnRequest } from "./chat";
 import { graphAfterTurn } from "./projects";
 import { taskChatKey } from "./tasks";
@@ -8,12 +8,13 @@ import { debug, log } from "./log";
 import { formatQuota, recordTurn } from "./usage";
 import { providerNames, type ProviderId } from "../ipc";
 import { toast } from "../ui/toast";
+import { gitPublishRequest } from "./git";
 
 type Envelope = AgentEvent & { turn_id: string };
 
 export function useAgent() {
   const [chats, setChats] = useState<Record<string, ChatState>>(loadChats);
-  const turns = useRef(new Map<string, { key: string; stopped: boolean; provider: ProviderId }>());
+  const turns = useRef(new Map<string, { key: string; path: string; stopped: boolean; provider: ProviderId; git?: boolean }>());
   const listener = useRef<Promise<UnlistenFn> | null>(null);
   const chatsRef = useRef(chats);
   const storageFailed = useRef(false);
@@ -52,16 +53,22 @@ export function useAgent() {
     const key = taskId ? taskChatKey(taskId) : chatKey;
     if ([...turns.current.values()].some((turn) => turn.key === key)) return;
     const chat = taskId ? emptyChat : chats[key] ?? emptyChat;
-    if (!taskId && !retry && (request.shown?.text ?? request.prompt).trim() === "/usage" && !request.shown?.files.length && !request.images?.length) {
+    const local = !taskId && !retry && !request.shown?.files.length && !request.images?.length ? (request.shown?.text ?? request.prompt).trim() : "";
+    const git = gitPublishRequest(local);
+    if (git && [...turns.current.values()].some((turn) => turn.path === path)) {
+      toast("Wait for the active project turn to finish before publishing.", "error");
+      return;
+    }
+    if (git || local === "/usage") {
       const turnId = crypto.randomUUID();
-      const turn = { key, stopped: false, provider: request.provider };
+      const turn = { key, path, stopped: false, provider: request.provider, git: !!git };
       turns.current.set(turnId, turn);
       setChats((c) => {
         const previous = c[key] ?? emptyChat;
-        return { ...c, [key]: { ...startTurn(previous, request, turnId), sessionId: previous.sessionId, lastTurn: previous.lastTurn, projectPath: path, updatedAt: Date.now() } };
+        return { ...c, [key]: { ...startTurn(previous, request, turnId, git ? "git" : undefined), sessionId: previous.sessionId, lastTurn: previous.lastTurn, projectPath: path, updatedAt: Date.now() } };
       });
       try {
-        const text = formatQuota(await providerUsage(request.provider));
+        const text = git ? await gitCommitPush(path, git.message) : formatQuota(await providerUsage(request.provider));
         setChats((c) => c[key]?.turnId === turnId ? { ...c, [key]: applyEvent(applyEvent(c[key], { kind: "text", text }), { kind: "done", ok: !turn.stopped, error: turn.stopped ? "Turn stopped" : null, cost_usd: null, duration_ms: null }) } : c);
       } catch (e) {
         setChats((c) => c[key]?.turnId === turnId ? { ...c, [key]: applyEvent(c[key], { kind: "done", ok: false, error: turn.stopped ? "Turn stopped" : String(e), cost_usd: null, duration_ms: null }) } : c);
@@ -70,7 +77,7 @@ export function useAgent() {
     }
     const { prompt, sessionId } = turnInput(chat, request, retry);
     const turnId = crypto.randomUUID();
-    const turn = { key, stopped: false, provider: request.provider };
+    const turn = { key, path, stopped: false, provider: request.provider };
     log("info", `${providerNames[request.provider]}: turn started${taskId ? " (board task)" : ""}${request.model ? ` with ${request.model}` : ""}`);
     turns.current.set(turnId, turn);
     setChats((c) => ({ ...c, [key]: { ...startTurn(taskId ? emptyChat : c[key] ?? emptyChat, request, turnId), projectPath: path, updatedAt: Date.now() } }));
@@ -90,7 +97,7 @@ export function useAgent() {
 
   const stop = useCallback((key: string) => {
     const entry = [...turns.current].find(([, turn]) => turn.key === key);
-    if (entry) {
+    if (entry && !entry[1].git) {
       const [id, turn] = entry;
       turn.stopped = true;
       void stopTurn(id).catch(() => {});
@@ -100,7 +107,7 @@ export function useAgent() {
   const retry = useCallback((path: string, autoEdit: boolean, trustedFingerprint: string | undefined, chatKey = path) => {
     const chat = chats[chatKey];
     const last = chat?.messages.at(-1);
-    if (last?.role === "assistant" && last.status === "error" && chat.lastTurn) {
+    if (last?.role === "assistant" && last.status === "error" && !last.local && chat.lastTurn) {
       send(path, chat.lastTurn, autoEdit, trustedFingerprint, true, undefined, chatKey);
     }
   }, [chats, send]);

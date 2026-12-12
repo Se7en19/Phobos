@@ -1,5 +1,5 @@
 //! Ejecuta los CLIs sin interfaz y normaliza su salida a eventos de Phobos.
-use crate::{hooks, mcp, plugins, providers::ProviderId};
+use crate::{command_acp, hooks, mcp, plugins, providers::ProviderId};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -277,13 +277,19 @@ fn build_provider_command_with(
             cmd.args(["--", prompt]);
         }
         ProviderId::Command => {
-            cmd.args(["--output-format", "json", "--permission-mode", "plan", "--safe-mode", "--skip-onboarding", "--no-auto-update"]);
-            if let Some(model) = model { cmd.arg(format!("--model={model}")); }
-            if let Some(id) = session_id { cmd.args(["--resume", id]); }
-            cmd.arg(format!("--print={prompt}"));
+            cmd.args(["--safe-mode", "--skip-onboarding", "--no-auto-update"]);
+            if auto_edit && !board_task {
+                cmd.arg("acp");
+            } else {
+                cmd.args(["--output-format", "json", "--permission-mode", "plan"]);
+                if let Some(model) = model { cmd.arg(format!("--model={model}")); }
+                if let Some(id) = session_id { cmd.args(["--resume", id]); }
+                cmd.arg(format!("--print={prompt}"));
+            }
         }
         ProviderId::Opencode => {
-            cmd.args(["run", "--standalone", "--format", "json", "--agent", "plan"])
+            let agent = if auto_edit && !board_task { "build" } else { "plan" };
+            cmd.args(["run", "--standalone", "--format", "json", "--agent", agent])
                 .env("OPENCODE_DISABLE_PROJECT_CONFIG", "1");
             if let Some(model) = model { cmd.arg(format!("--model={model}")); }
             if let Some(id) = session_id { cmd.args(["--session", id]); }
@@ -391,26 +397,32 @@ pub async fn start_turn(
         Some((_, project)) => project.to_str().ok_or("Choose a board project with a UTF-8 path")?.to_owned(),
         None => project_path.clone(),
     };
-    let mut cmd = tauri::async_runtime::spawn_blocking(move || {
+    let (mut cmd, acp_turn) = tauri::async_runtime::spawn_blocking(move || {
         let config = read_config(&path);
         let trusted = config.is_trusted(trusted_fingerprint.as_deref());
         let prompt = apply_shared_rules(apply_skill(prompt, &config, trusted, skill.as_deref())?, &config, trusted);
         let prompt = if session_id.is_none() { format!("Work efficiently: inspect only relevant context, reuse existing code, keep tool output and replies concise, and preserve correctness.\n\n{prompt}") } else { prompt };
-        let cmd = build_provider_command_with(provider, bin, &path, &prompt, session_id.as_deref(), model.as_deref(), effort.as_deref(), auto_edit, trusted.then_some(&config), board_task, &images)?;
+        let mut cmd = build_provider_command_with(provider, bin, &path, &prompt, session_id.as_deref(), model.as_deref(), effort.as_deref(), auto_edit, trusted.then_some(&config), board_task, &images)?;
         if let Some((sandbox, project)) = workspace {
-            return Ok(board_workspace_command(cmd, &sandbox, &project));
+            return Ok((board_workspace_command(cmd, &sandbox, &project), None));
         }
-        Ok::<_, String>(cmd)
+        let acp_turn = if provider == ProviderId::Command && auto_edit && !board_task {
+            drop(crate::editor::project_root(&path)?);
+            cmd.stdin(Stdio::piped());
+            Some(command_acp::Turn { cwd: path, prompt, session_id, model })
+        } else { None };
+        Ok::<_, String>((cmd, acp_turn))
     }).await.map_err(|e| format!("Could not prepare the agent turn: {e}"))??;
-    let (child, stdout, mut stderr) = {
+    let (child, stdin, stdout, mut stderr) = {
         let mut active = turns.active.lock().unwrap();
         let Some(slot @ ActiveTurn::Starting) = active.get_mut(&turn_id) else { return Err("Turn stopped".into()); };
         let mut child = cmd.spawn().map_err(|e| format!("Could not start {name}: {e}"))?;
+        let stdin = child.stdin.take();
         let stdout = child.stdout.take().ok_or("no stdout")?;
         let stderr = child.stderr.take().ok_or("no stderr")?;
         let child = Arc::new(Mutex::new(child));
         *slot = ActiveTurn::Running(child.clone());
-        (child, stdout, stderr)
+        (child, stdin, stdout, stderr)
     };
     drop(starting);
     if !board_task {
@@ -426,14 +438,19 @@ pub async fn start_turn(
         let started = std::time::Instant::now();
         let mut result = None;
         let mut has_session = false;
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            for ev in normalize_provider(provider, &line) {
-                match ev {
-                    AgentEvent::Done { .. } => result = Some(ev),
-                    AgentEvent::Session { .. } if has_session => {},
-                    _ => {
-                        has_session |= matches!(ev, AgentEvent::Session { .. });
-                        emit(&app, &turn_id, &ev);
+        if let Some(turn) = acp_turn {
+            let completion = turn.run(stdin.expect("ACP uses piped stdin"), BufReader::new(stdout), |event| emit(&app, &turn_id, &event));
+            result = Some(AgentEvent::Done { ok: completion.is_ok(), error: completion.err(), cost_usd: None, duration_ms: None });
+        } else {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                for ev in normalize_provider(provider, &line) {
+                    match ev {
+                        AgentEvent::Done { .. } => result = Some(ev),
+                        AgentEvent::Session { .. } if has_session => {},
+                        _ => {
+                            has_session |= matches!(ev, AgentEvent::Session { .. });
+                            emit(&app, &turn_id, &ev);
+                        }
                     }
                 }
             }
@@ -667,11 +684,14 @@ mod tests {
         assert!(codex.ends_with(&["resume".into(), "sess_1".into(), "--".into(), "--help".into()]));
         assert!(args(&build(ProviderId::Codex, false)).windows(2).any(|w| w == ["--sandbox", "read-only"]));
         let command = args(&build(ProviderId::Command, true));
-        assert!(command.windows(2).any(|w| w == ["--permission-mode", "plan"]));
+        assert_eq!(command.last().unwrap(), "acp");
         assert!(!command.iter().any(|arg| arg == "--trust"));
-        assert_eq!(command.last().unwrap(), "--print=--help");
+        assert!(!command.iter().any(|arg| arg == "--yolo"));
+        assert_eq!(args(&build(ProviderId::Command, false)).last().unwrap(), "--print=--help");
         let opencode = build(ProviderId::Opencode, true);
         assert!(args(&opencode).contains(&"--standalone".into()));
+        assert!(args(&opencode).windows(2).any(|w| w == ["--agent", "build"]));
+        assert!(args(&build(ProviderId::Opencode, false)).windows(2).any(|w| w == ["--agent", "plan"]));
         assert_eq!(opencode.get_envs().find(|(key, _)| *key == "OPENCODE_DISABLE_PROJECT_CONFIG").and_then(|(_, value)| value), Some("1".as_ref()));
         assert!(!ProviderId::Opencode.chat_supported(Some("2.0.25")));
         assert!(ProviderId::Opencode.chat_supported(Some("2.5.1")));

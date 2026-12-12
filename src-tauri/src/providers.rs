@@ -38,7 +38,7 @@ struct Provider {
 const PROVIDERS: &[Provider] = &[
     Provider { id: ProviderId::Codex, name: "Codex", bins: &["codex"], auth_file: Some(".codex/auth.json") },
     Provider { id: ProviderId::Claude, name: "Claude Code", bins: &["claude"], auth_file: Some(".claude/.credentials.json") },
-    Provider { id: ProviderId::Opencode, name: "OpenCode", bins: &["opencode"], auth_file: None },
+    Provider { id: ProviderId::Opencode, name: "OpenCode", bins: &["opencode2", "opencode"], auth_file: None },
     Provider { id: ProviderId::Command, name: "Command Code", bins: &["command-code", "commandcode", "cmd"], auth_file: None },
 ];
 
@@ -193,9 +193,13 @@ pub async fn list_models() -> Vec<ModelOption> {
     .unwrap_or_default()
 }
 
-fn git(path: &str, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git").arg("-C").arg(path).args(args).stdin(Stdio::null()).output().map_err(|e| format!("Could not run git: {e}"))?;
-    if out.status.success() { return Ok(String::from_utf8_lossy(&out.stdout).into_owned()); }
+pub(crate) fn git(path: &str, args: &[&str]) -> Result<String, String> {
+    git_bytes(path, args).map(|output| String::from_utf8_lossy(&output).into_owned())
+}
+
+pub(crate) fn git_bytes(path: &str, args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) -> Result<Vec<u8>, String> {
+    let out = Command::new("git").arg("-C").arg(path).args(args).env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null()).output().map_err(|e| format!("Could not run git: {e}"))?;
+    if out.status.success() { return Ok(out.stdout); }
     Err(String::from_utf8_lossy(&out.stderr).trim().chars().take(300).collect())
 }
 
