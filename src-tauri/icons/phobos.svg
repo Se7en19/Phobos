@@ -9,39 +9,37 @@
   <g transform="translate(32 56) scale(4)" fill="none">
     <defs>
       <linearGradient id="phobos-ring" gradientUnits="userSpaceOnUse" x1="-47" x2="47">
-        <stop stop-color="#C85A32"/>
-        <stop offset=".56" stop-color="#D66A42"/>
-        <stop offset="1" stop-color="#e88f57"/>
+        <stop stop-color="#D66A42"/>
+        <stop offset=".4" stop-color="#ff7420"/>
+        <stop offset="1" stop-color="#ff893b"/>
       </linearGradient>
-      <radialGradient id="phobos-sphere" cx=".30" cy=".235" r=".845">
-        <stop stop-color="#f4f7ff"/>
-        <stop offset=".32" stop-color="#c3cedf"/>
-        <stop offset=".62" stop-color="#8191aa"/>
-        <stop offset=".84" stop-color="#39455d"/>
-        <stop offset="1" stop-color="#253048"/>
+      <radialGradient id="phobos-night" cx=".62" cy=".65" r=".69">
+        <stop stop-color="#080b12"/>
+        <stop offset=".58" stop-color="#101521"/>
+        <stop offset=".82" stop-color="#252c3c"/>
+        <stop offset="1" stop-color="#5b6371"/>
       </radialGradient>
-      <radialGradient id="phobos-rim" cx=".5" cy=".5" r=".5">
-        <stop offset=".79" stop-color="#f5ac7b" stop-opacity="0"/>
-        <stop offset=".94" stop-color="#f5ac7b" stop-opacity=".10"/>
-        <stop offset="1" stop-color="#ffd2a6" stop-opacity=".4"/>
+      <radialGradient id="phobos-ember" cx=".36" cy=".29" r=".74">
+        <stop offset=".74" stop-color="#de4b12" stop-opacity="0"/>
+        <stop offset=".88" stop-color="#ec5718" stop-opacity=".46"/>
+        <stop offset="1" stop-color="#ffad56"/>
       </radialGradient>
-      <clipPath id="phobos-planet">
-        <circle cx="56" cy="52" r="32"/>
-      </clipPath>
+      <linearGradient id="phobos-day" x1=".15" y1=".1" x2=".58" y2=".68">
+        <stop stop-color="#fff9ef"/>
+        <stop offset=".5" stop-color="#e5e2dd"/>
+        <stop offset="1" stop-color="#8791a4"/>
+      </linearGradient>
     </defs>
-    <g stroke-linecap="round" stroke-width="4" stroke="url(#phobos-ring)">
-      <path transform="matrix(1 -0.42 0 1 56 52)" d="M-47 0 A47 27 0 0 1 47 0"/>
-      <g stroke="none" transform="translate(91.33 19.36) scale(1)">
-        <path d="M0 -10 8.66 -5V5L0 10 -8.66 5V-5Z" fill="#C85A32"/>
-        <path d="M0 -10 8.66 -5 0 0 -8.66 -5Z" fill="#ffebd1" opacity=".70"/>
-        <path d="M-8.66 -5 0 0V10L-8.66 5Z" fill="#ffce9d" opacity=".38"/>
-      </g>
-      <g stroke="none" clip-path="url(#phobos-planet)">
-        <rect x="24" y="20" width="64" height="64" fill="url(#phobos-sphere)"/>
-        <rect x="24" y="20" width="64" height="64" fill="url(#phobos-rim)"/>
-        <path transform="translate(0 2) matrix(1 -0.42 0 1 56 52)" d="M47 0 A47 27 0 0 1 -47 0" stroke="#0b0d11" opacity=".42"/>
-      </g>
-      <path transform="matrix(1 -0.42 0 1 56 52)" d="M47 0 A47 27 0 0 1 -47 0"/>
+    <path transform="matrix(1 -0.42 0 1 56 52)" d="M-47.5 0 A47.9 26 0 0 1 48.3 0 H45.7 A46.1 24 0 0 0 -46.5 0Z" stroke-linejoin="round" fill="url(#phobos-ring)" stroke="url(#phobos-ring)" stroke-width="0.32"/>
+    <g stroke="none" transform="translate(91.33 20.67) scale(1)">
+      <path d="M0 -8 7 -4V4L0 8 -7 4V-4Z" fill="#C85A32"/>
+      <path d="M0 -8 7 -4 0 0 -7 -4Z" fill="#ffdbb1"/>
+      <path d="M-7 -4 0 0V8L-7 4Z" fill="#ff7826"/>
     </g>
+    <circle cx="55" cy="54" r="35" fill="url(#phobos-night)"/>
+    <circle cx="55" cy="54" r="35" fill="url(#phobos-ember)"/>
+    <path d="M27 75A35 35 0 0 1 72 23.405C43 17 16 47 27 75Z" fill="url(#phobos-day)"/>
+    <circle cx="55" cy="54" r="35" stroke="#E6E9F0" stroke-opacity=".15" stroke-width="0.45"/>
+    <path transform="matrix(1 -0.42 0 1 56 52)" d="M48.3 0 A47.9 27.3 0 0 1 -47.5 0 H-46.5 A46.1 22.7 0 0 0 45.7 0Z" stroke-linejoin="round" fill="url(#phobos-ring)" stroke="url(#phobos-ring)" stroke-width="0.32"/>
   </g>
 </svg>

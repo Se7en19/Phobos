@@ -2,63 +2,73 @@ import { useEffect, useId, useState } from "react";
 
 // La órbita es una elipse inclinada. La luna comparte su proyección y cambia de plano en los extremos.
 const REST = -0.72;
-const RX = 47, RY = 27, TILT = -0.42;
+const RX = 47, RY = 25, TILT = -0.42;
 const orbit = (angle: number) => {
   const x = RX * Math.cos(angle);
   return [56 + x, 52 + RY * Math.sin(angle) + TILT * x];
 };
-const back = `M-${RX} 0 A${RX} ${RY} 0 0 1 ${RX} 0`;
-const front = `M${RX} 0 A${RX} ${RY} 0 0 1 -${RX} 0`;
 const projection = `matrix(1 ${TILT} 0 1 56 52)`;
 
-function Scene({ angle, draw, size }: { angle: number; draw?: number; size: number }) {
+// Dos arcos de distinto radio dan más peso al tramo que pasa frente al planeta.
+const back = "M-47.5 0 A47.9 26 0 0 1 48.3 0 H45.7 A46.1 24 0 0 0 -46.5 0Z";
+const front = "M48.3 0 A47.9 27.3 0 0 1 -47.5 0 H-46.5 A46.1 22.7 0 0 0 45.7 0Z";
+
+function Scene({ angle, draw = 1, size }: { angle: number; draw?: number; size: number }) {
   const id = useId();
   const [mx, my] = orbit(angle);
   const behind = Math.sin(angle) < 0;
   const tiny = size < 28;
-  const weight = Math.max(4, 134 / size);
   const moon = (
-    <g stroke="none" transform={`translate(${mx.toFixed(2)} ${my.toFixed(2)}) scale(${tiny ? 1.16 : 1})`}>
-      <path d="M0 -10 8.66 -5V5L0 10 -8.66 5V-5Z" fill={tiny ? "var(--accent-hover)" : "var(--accent)"} />
-      {!tiny && <>
-        <path d="M0 -10 8.66 -5 0 0 -8.66 -5Z" fill="#ffebd1" opacity=".70" />
-        <path d="M-8.66 -5 0 0V10L-8.66 5Z" fill="#ffce9d" opacity=".38" />
-      </>}
+    <g stroke="none" transform={`translate(${mx.toFixed(2)} ${my.toFixed(2)}) scale(${tiny ? 1.45 : 1})`}>
+      <path d="M0 -8 7 -4V4L0 8 -7 4V-4Z" fill="var(--accent)" />
+      <path d="M0 -8 7 -4 0 0 -7 -4Z" fill="#ffdbb1" />
+      <path d="M-7 -4 0 0V8L-7 4Z" fill="#ff7826" />
     </g>
   );
-  const dash = draw === undefined ? {} : { pathLength: 1, strokeDasharray: 1, strokeDashoffset: 1 - draw };
+  const ring = `url(#${id}-ring)`;
+  function band(path: string) {
+    return <path transform={projection} d={path} strokeLinejoin="round" fill={ring} stroke={ring} strokeWidth={Math.max(.32, 105 / size - 1.2)}
+      mask={draw < 1 ? `url(#${id}-draw)` : undefined} />;
+  }
   return (
     <>
       <defs>
         <linearGradient id={id + "-ring"} gradientUnits="userSpaceOnUse" x1={-RX} x2={RX}>
-          <stop stopColor="var(--accent)" />
-          <stop offset=".56" stopColor="var(--accent-hover)" />
-          <stop offset="1" stopColor="color-mix(in srgb, var(--accent-hover) 55%, #ffbc71)" />
+          <stop stopColor="var(--accent-hover)" />
+          <stop offset=".4" stopColor="#ff7420" />
+          <stop offset="1" stopColor="#ff893b" />
         </linearGradient>
-        <radialGradient id={id + "-sphere"} cx=".30" cy=".235" r=".845">
-          <stop stopColor="#f4f7ff" />
-          <stop offset=".32" stopColor="#c3cedf" />
-          <stop offset=".62" stopColor="#8191aa" />
-          <stop offset=".84" stopColor="#39455d" />
-          <stop offset="1" stopColor="#253048" />
+        <radialGradient id={id + "-night"} cx=".62" cy=".65" r=".69">
+          <stop stopColor="#080b12" />
+          <stop offset=".58" stopColor="#101521" />
+          <stop offset=".82" stopColor="#252c3c" />
+          <stop offset="1" stopColor="#5b6371" />
         </radialGradient>
-        <radialGradient id={id + "-rim"} cx=".5" cy=".5" r=".5">
-          <stop offset=".79" stopColor="#f5ac7b" stopOpacity="0" />
-          <stop offset=".94" stopColor="#f5ac7b" stopOpacity=".10" />
-          <stop offset="1" stopColor="#ffd2a6" stopOpacity=".4" />
+        <radialGradient id={id + "-ember"} cx=".36" cy=".29" r=".74">
+          <stop offset=".74" stopColor="#de4b12" stopOpacity="0" />
+          <stop offset=".88" stopColor="#ec5718" stopOpacity=".46" />
+          <stop offset="1" stopColor="#ffad56" />
         </radialGradient>
-        <clipPath id={id + "-planet"}><circle cx="56" cy="52" r="32" /></clipPath>
+        <linearGradient id={id + "-day"} x1=".15" y1=".1" x2=".58" y2=".68">
+          <stop stopColor="#fff9ef" />
+          <stop offset=".5" stopColor="#e5e2dd" />
+          <stop offset="1" stopColor="#8791a4" />
+        </linearGradient>
+        {draw < 1 && (
+          <mask id={id + "-draw"} maskUnits="userSpaceOnUse" x="-54" y="-32" width="108" height="64">
+            <path d={`M-${RX} 0 A${RX} ${RY} 0 0 1 ${RX} 0 M${RX} 0 A${RX} ${RY} 0 0 1 -${RX} 0`}
+              stroke="white" strokeWidth="10" pathLength={2} strokeDasharray={1} strokeDashoffset={1 - draw} />
+          </mask>
+        )}
       </defs>
-      <g strokeLinecap="round" strokeWidth={weight} stroke={`url(#${id}-ring)`}>
-        <path transform={projection} d={back} {...dash} />
-        {behind && moon}
-        <g stroke="none" clipPath={`url(#${id}-planet)`}>
-          <rect x="24" y="20" width="64" height="64" fill={`url(#${id}-sphere)`} />
-          <rect x="24" y="20" width="64" height="64" fill={`url(#${id}-rim)`} />
-          <path transform={`translate(0 2) ${projection}`} d={front} {...dash} stroke="#0b0d11" opacity=".42" />
-        </g>
-        <path transform={projection} d={front} {...dash} />
-      </g>
+      {band(back)}
+      {behind && moon}
+      <circle cx="55" cy="54" r="35" fill={`url(#${id}-night)`} />
+      <circle cx="55" cy="54" r="35" fill={`url(#${id}-ember)`} />
+      <path d={tiny ? "M25 72.03A35 35 0 0 1 75 25.28Q29 30 25 72.03" : "M27 75A35 35 0 0 1 72 23.405C43 17 16 47 27 75Z"}
+        fill={`url(#${id}-day)`} />
+      <circle cx="55" cy="54" r="35" stroke="var(--text-primary)" strokeOpacity=".15" strokeWidth={tiny ? 2.5 : .45} />
+      {band(front)}
       {!behind && moon}
     </>
   );
