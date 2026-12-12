@@ -11,17 +11,18 @@ export type ProviderStatus = {
   board_supported: boolean;
   check_ms: number;
 };
-export type AgentAccess = "standard" | "edit" | "plan";
+export type AgentAccess = "standard" | "edit" | "plan" | "auto";
 export type ProviderId = ProviderStatus["id"];
 export const providerNames: Record<ProviderId, string> = {
   claude: "Claude Code", codex: "Codex", opencode: "OpenCode", command: "Command Code",
 };
 
 export const detectProviders = () => invoke<ProviderStatus[]>("detect_providers");
-export const gitBranch = (path: string) => invoke<string | null>("git_branch", { path });
+export type GitBranch = { name: string; ahead: number | null };
+export const gitBranch = (path: string) => invoke<GitBranch | null>("git_branch", { path });
 export const gitBranches = (path: string) => invoke<{ local: string[]; remote: string[] }>("git_branches", { path });
 export const gitCheckout = (path: string, branch: string) => invoke<void>("git_checkout", { path, branch });
-export const gitCommitPush = (path: string, message: string | null) => invoke<string>("git_commit_push", { path, message });
+export const gitCommitPush = (path: string, message: string | null, push: boolean) => invoke<string>("git_commit_push", { path, message, push });
 export const localUser = () => invoke<string>("local_user");
 
 export type ModelOption = { provider: ProviderId; vendor: string; id: string; label: string };
@@ -31,7 +32,7 @@ export const providerUsage = (provider: ProviderId) => invoke<unknown>("provider
 export const providerColor = (id: ProviderId) => `var(--provider-${id})`;
 export const isReady = (p: ProviderStatus) => !!p.binary && p.chat_supported && p.signed_in !== false;
 
-export const startTurn = (a: { turnId: string; projectPath: string; provider: ProviderId; prompt: string; sessionId?: string; model?: string; effort?: string; access: AgentAccess | "full"; trustedFingerprint?: string; skill?: string; graphAfterTurn: boolean; boardTask?: boolean; images?: string[] }) =>
+export const startTurn = (a: { turnId: string; projectPath: string; provider: ProviderId; prompt: string; sessionId?: string; model?: string; effort?: string; access: AgentAccess; trustedFingerprint?: string; skill?: string; graphAfterTurn: boolean; boardTask?: boolean; images?: string[] }) =>
   invoke<void>("start_turn", a);
 /** Guarda la imagen pegada en la caché de la app y devuelve su ruta. */
 export const readImage = (path: string) => invoke<ArrayBuffer>("read_image", { path });

@@ -191,7 +191,7 @@ fn emit(app: &AppHandle, turn_id: &str, event: &AgentEvent) {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum AgentAccess { Standard, Edit, Plan, Full }
+pub enum AgentAccess { Standard, Edit, Plan, Auto }
 
 fn build_command(bin: std::path::PathBuf, project_path: &str, prompt: &str, session_id: Option<&str>, mode: &str, trusted: bool) -> Command {
     let mut cmd = Command::new(bin);
@@ -226,8 +226,8 @@ fn build_provider_command(
     session_id: Option<&str>, model: Option<&str>, effort: Option<&str>, access: AgentAccess, approved: Option<&ProjectConfig>,
     images: &[std::path::PathBuf],
 ) -> Result<Command, String> {
-    if access == AgentAccess::Full && (approved.is_none() || !matches!(provider, ProviderId::Claude | ProviderId::Codex)) {
-        return Err("Full access requires a trusted project and a supported provider".into());
+    if access == AgentAccess::Auto && (approved.is_none() || !matches!(provider, ProviderId::Claude | ProviderId::Codex)) {
+        return Err("Auto mode requires a trusted project and a supported provider".into());
     }
     let with_paths;
     let prompt = if provider == ProviderId::Claude && !images.is_empty() {
@@ -245,10 +245,10 @@ fn build_provider_command(
     match provider {
         ProviderId::Claude => {
             let mode = match access {
-                AgentAccess::Full => "bypassPermissions",
+                AgentAccess::Auto => "auto",
                 AgentAccess::Plan => "plan",
                 AgentAccess::Edit if approved.is_some() => "acceptEdits",
-                _ => "default",
+                _ => "manual",
             };
             cmd = build_command(bin, project_path, prompt, session_id, mode, approved.is_some());
             if let Some(config) = approved {
@@ -263,12 +263,14 @@ fn build_provider_command(
             if let Some(dir) = images.first().and_then(|p| p.parent()) { cmd.arg(format!("--add-dir={}", dir.display())); }
         }
         ProviderId::Codex => {
-            let sandbox = match access {
-                AgentAccess::Full => "danger-full-access",
-                AgentAccess::Edit => "workspace-write",
-                _ => "read-only",
-            };
-            cmd.args(["exec", "--config", "approval_policy=\"never\"", "--json", "--sandbox", sandbox, "--skip-git-repo-check"]);
+            cmd.args(["exec", "--json", "--skip-git-repo-check"]);
+            if access == AgentAccess::Auto {
+                // Codex mantiene workspace-write y revisa las solicitudes de acceso a .git y a la red.
+                cmd.arg("--approve-for-me");
+            } else {
+                let sandbox = if access == AgentAccess::Edit { "workspace-write" } else { "read-only" };
+                cmd.args(["--config", "approval_policy=\"never\"", "--sandbox", sandbox]);
+            }
             if let Some(config) = approved {
                 mcp::configure(&mut cmd, provider, project_path, &config.mcp_servers()?);
             }
@@ -703,24 +705,34 @@ mod tests {
     }
 
     #[test]
-    fn elevated_access_requires_current_trust_and_a_supported_provider() {
+    fn auto_mode_requires_current_trust_and_a_supported_provider() {
         let config = ProjectConfig { files: vec![], fingerprint: "current".into(), problem: None };
         let build = |provider, access, fingerprint| build_provider_command(provider, "cli".into(), ".", "Review",
             None, None, None, access, config.is_trusted(fingerprint).then_some(&config), &[]);
         let trusted = Some("current");
+        let reviewed = build(ProviderId::Codex, AgentAccess::Auto, trusted).unwrap();
+        assert!(reviewed.get_args().any(|arg| arg == "--approve-for-me"));
+        assert!(!reviewed.get_args().any(|arg| arg == "--sandbox" || arg == "approval_policy=\"never\""));
+        for (access, fingerprint) in [
+            (AgentAccess::Edit, None), (AgentAccess::Edit, trusted),
+            (AgentAccess::Standard, trusted), (AgentAccess::Plan, trusted),
+        ] {
+            let restricted = build(ProviderId::Codex, access, fingerprint).unwrap();
+            assert!(!restricted.get_args().any(|arg| arg == "--approve-for-me"));
+            assert!(restricted.get_args().any(|arg| arg == "approval_policy=\"never\""));
+        }
         for provider in [ProviderId::Claude, ProviderId::Codex] {
-            assert!(build(provider, AgentAccess::Full, None).is_err());
-            assert!(build(provider, AgentAccess::Full, Some("old")).is_err());
+            assert!(build(provider, AgentAccess::Auto, None).is_err());
+            assert!(build(provider, AgentAccess::Auto, Some("old")).is_err());
         }
         for provider in [ProviderId::Opencode, ProviderId::Command] {
-            assert!(build(provider, AgentAccess::Full, trusted).is_err());
+            assert!(build(provider, AgentAccess::Auto, trusted).is_err());
         }
         for (provider, access, fingerprint, mode) in [
-            (ProviderId::Claude, AgentAccess::Edit, None, "default"),
-            (ProviderId::Claude, AgentAccess::Standard, trusted, "default"),
+            (ProviderId::Claude, AgentAccess::Edit, None, "manual"),
+            (ProviderId::Claude, AgentAccess::Standard, trusted, "manual"),
             (ProviderId::Claude, AgentAccess::Edit, trusted, "acceptEdits"),
-            (ProviderId::Claude, AgentAccess::Full, trusted, "bypassPermissions"),
-            (ProviderId::Codex, AgentAccess::Full, trusted, "danger-full-access"),
+            (ProviderId::Claude, AgentAccess::Auto, trusted, "auto"),
         ] {
             assert!(build(provider, access, fingerprint).unwrap().get_args().any(|arg| arg == mode));
         }

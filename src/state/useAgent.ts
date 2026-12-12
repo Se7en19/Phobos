@@ -50,19 +50,19 @@ export function useAgent() {
     return () => { active = false; off.then((f) => f(), () => {}); };
   }, []);
 
-  const send = useCallback(async (path: string, request: TurnRequest, access: AgentAccess | "full", trustedFingerprint?: string, retry = false, taskId?: string, chatKey = path, followUpId?: string) => {
+  const send = useCallback(async (path: string, request: TurnRequest, access: AgentAccess, trustedFingerprint?: string, retry = false, taskId?: string, chatKey = path, followUpId?: string) => {
     const key = taskId ? taskChatKey(taskId) : chatKey;
     const chat = taskId ? emptyChat : chatsRef.current[key] ?? emptyChat;
     const local = !taskId && !retry && !followUpId && !request.shown?.files.length && !request.images?.length ? (request.shown?.text ?? request.prompt).trim() : "";
     if (local === "/usage") { setUsageProvider(request.provider); return; }
     const git = gitPublishRequest(local);
     if (git && [...turns.current.values()].some((turn) => turn.path === path)) {
-      toast("Wait for the active project turn to finish before publishing.", "error");
+      toast("Wait for the active project turn to finish before running Git.", "error");
       return;
     }
     const running = !!chat.turnId || [...turns.current.values()].some((turn) => turn.key === key);
     if (running || (!followUpId && !retry && !git && chat.followUps?.length)) {
-      if (taskId || retry || followUpId || git || access === "full") return;
+      if (taskId || retry || followUpId || git) return;
       const item = { id: crypto.randomUUID(), request, access, trustedFingerprint };
       setChats((current) => {
         const previous = current[key] ?? emptyChat;
@@ -79,7 +79,7 @@ export function useAgent() {
         return { ...c, [key]: { ...startTurn(previous, request, turnId, "git"), sessionId: previous.sessionId, lastTurn: previous.lastTurn, projectPath: path, updatedAt: Date.now() } };
       });
       try {
-        const text = await gitCommitPush(path, git.message);
+        const text = await gitCommitPush(path, git.message, git.push);
         setChats((c) => c[key]?.turnId === turnId ? { ...c, [key]: applyEvent(applyEvent(c[key], { kind: "text", text }), { kind: "done", ok: !turn.stopped, error: turn.stopped ? "Turn stopped" : null, cost_usd: null, duration_ms: null }) } : c);
       } catch (e) {
         setChats((c) => c[key]?.turnId === turnId ? { ...c, [key]: applyEvent(c[key], { kind: "done", ok: false, error: turn.stopped ? "Turn stopped" : String(e), cost_usd: null, duration_ms: null }) } : c);

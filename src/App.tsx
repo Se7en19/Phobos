@@ -1,17 +1,18 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { isReady, detectProviders, gitBranch, localUser, openHooks, openMcp, openPlugins, openRules, openSkill, projectConfig, sharedHooksPath, sharedMcpPath, sharedPluginsPath, sharedRulesPath, sharedSkillsPath, type DiskDocument, type ProjectConfig, type AgentAccess, type ProviderId, type ProviderStatus } from "./ipc";
+import { isReady, detectProviders, localUser, openHooks, openMcp, openPlugins, openRules, openSkill, projectConfig, sharedHooksPath, sharedMcpPath, sharedPluginsPath, sharedRulesPath, sharedSkillsPath, type DiskDocument, type ProjectConfig, type AgentAccess, type ProviderId, type ProviderStatus } from "./ipc";
 import { loadPrefs, usePrefs } from "./state/prefs";
 import { loadCurrent, loadTrusted, trustProject, loadRecent, openProject, tildePath, type Project } from "./state/projects";
 import { useAgent } from "./state/useAgent";
-import { chatTitle, emptyChat, projectChats } from "./state/chat";
+import { chatTitle, emptyChat, projectChats, publishingGit } from "./state/chat";
 import { emptyWorkspace, type Workspace } from "./state/editor";
 import { loadTasks, saveTasks, settleTasks, taskChatKey } from "./state/tasks";
 import { Splash } from "./app/Splash";
 import { Icon } from "./ui/Icon";
 import { Mark } from "./ui/Mark";
 import { ResizablePanel } from "./ui/ResizablePanel";
+import { StatusBar } from "./app/StatusBar";
 import { Sidebar, type NavTarget } from "./app/Sidebar";
 import { Chat, NoProject } from "./app/Chat";
 import { UsageDialog } from "./app/UsageDialog";
@@ -23,7 +24,7 @@ import * as Pages from "./app/SettingsPages";
 import { matches, comboOf } from "./state/keys";
 import { Connections } from "./app/Connections";
 import { Appearance } from "./app/Appearance";
-import { ProjectGraph, SharedJsonSettings, SharedRules, SharedSkills } from "./app/ProjectSettings";
+import { parseSharedJson, ProjectGraph, SharedJsonSettings, SharedRules, SharedSkills } from "./app/ProjectSettings";
 
 const Editor = lazy(() => import("./app/Editor"));
 const Terminal = lazy(() => import("./app/Terminal"));
@@ -36,7 +37,7 @@ export default function App() {
   const [settingsPage, setSettingsPage] = useState("Connections");
   const [mode, setMode] = useState<"chat" | "editor">(() => (loadPrefs().startMode === "editor" && loadPrefs().openLast && loadCurrent() ? "editor" : "chat"));
   const [editorOpened, setEditorOpened] = useState(() => loadPrefs().startMode === "editor");
-  const [access, setAccess] = useState<Record<ProviderId, AgentAccess>>({ claude: "edit", codex: "edit", opencode: "edit", command: "edit" });
+  const [modes, setAccess] = useState<Partial<Record<ProviderId, AgentAccess>>>({});
   const [workspaces, setWorkspaces] = useState<Record<string, Workspace>>({});
   const [taskBoard, setTaskBoard] = useState(false);
   const [chatTerminal, setChatTerminal] = useState(false);
@@ -48,7 +49,6 @@ export default function App() {
   const [taskStorageError, setTaskStorageError] = useState(false);
   const [project, setProject] = useState<Project | null>(() => (loadPrefs().openLast ? loadCurrent() : null));
   const [recent, setRecent] = useState<Project[]>(loadRecent);
-  const [branch, setBranch] = useState<string | null>(null);
   const [providers, setProviders] = useState<ProviderStatus[] | null>(null);
   const [user, setUser] = useState("you");
   const [collapsed, setCollapsed] = useState(false);
@@ -58,6 +58,7 @@ export default function App() {
   const configFp = config?.fingerprint ?? null;
   const fileText = (path: string) => config?.files.find((file) => file.file === path)?.content;
   const hasRules = config?.files.some((file) => file.file === sharedRulesPath) === true;
+  const servers = parseSharedJson(fileText(sharedMcpPath));
   const hasMcp = config?.files.some((file) => file.file === sharedMcpPath) === true;
   const hasHooks = config?.files.some((file) => file.file === sharedHooksPath) === true;
   const hasPlugins = config?.files.some((file) => file.file === sharedPluginsPath) === true;
@@ -69,6 +70,13 @@ export default function App() {
   const hasSharedConfig = hasRules || hasMcp || hasHooks || hasPlugins || skills.length > 0 || config?.problem?.startsWith(".phobos/") === true;
   const storedFp = project ? trusted[project.path] : undefined;
   const trust: "yes" | "no" | "changed" = !storedFp ? "no" : storedFp === configFp ? "yes" : configFp === null ? "no" : "changed";
+  const access: Record<ProviderId, AgentAccess> = {
+    claude: modes.claude === "plan" || trust === "yes" ? modes.claude ?? "edit" : "standard",
+    codex: modes.codex ?? (trust === "yes" ? "auto" : "edit"),
+    opencode: modes.opencode ?? "edit",
+    command: modes.command ?? "edit",
+  };
+  if (access.codex === "auto" && trust !== "yes") access.codex = "edit";
   const agents = useAgent();
   const [activeChats, setActiveChats] = useState<Record<string, string>>({});
   const recentChats = project ? projectChats(agents.chats, project.path) : [];
@@ -108,7 +116,7 @@ export default function App() {
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
   }, [prefs, projectPath]);
-  useEffect(() => { setBranch(null); if (project) gitBranch(project.path).then(setBranch); }, [project]);
+
   useEffect(() => { setTasks((current) => settleTasks(current, agents.chats)); }, [agents.chats]);
   useEffect(() => {
     if (tasks === lastSavedTasks.current) return;
@@ -121,8 +129,8 @@ export default function App() {
     }
   }, [tasks]);
 
-  // La huella se relee al abrir el proyecto y al terminar cada turno (el agente pudo tocar la configuración).
   const turnRunning = recentChats.some(([, c]) => !!c.turnId) || projectTasks.some((task) => task.status === "running");
+  // Revalidar la confianza después de cada turno.
   useEffect(() => {
     let active = true;
     setConfig(null);
@@ -182,7 +190,9 @@ export default function App() {
     }
   };
   const running: Partial<Record<ProviderId, number>> = {};
-  for (const c of Object.values(agents.chats)) if (c.turnId && c.lastTurn) running[c.lastTurn.provider] = (running[c.lastTurn.provider] ?? 0) + 1;
+  for (const c of Object.values(agents.chats)) if (c.turnId && c.lastTurn && !publishingGit(c)) running[c.lastTurn.provider] = (running[c.lastTurn.provider] ?? 0) + 1;
+  const connected = providers?.filter(isReady).length ?? 0;
+  const openSettings = (page: string) => { setSettingsPage(page); setNav("settings"); };
   const pageProps: Pages.PageProps = { providers, user, projectPath, projectName: project?.name, go: setSettingsPage, pickFolder };
   const page = () => {
     switch (settingsPage) {
@@ -219,8 +229,9 @@ export default function App() {
           : page()}
       </Settings>
       )}
-    <div className="app-shell" style={nav === "settings" ? { display: "none" } : undefined}>
-      {!showingEditor && <Sidebar active={taskBoard ? "board" : nav} go={go} user={prefs.profileName.trim() || user} project={project} recent={recent} openRecent={(p) => use(p.path)}
+    <div className="workspace-frame" hidden={nav === "settings"}>
+    <div className="app-shell">
+      {!showingEditor && <Sidebar openSettings={openSettings} skillCount={skills.length} servers={Array.isArray(servers) ? servers.length : undefined} connected={connected} active={taskBoard ? "board" : nav} go={go} user={prefs.profileName.trim() || user} project={project} recent={recent} openRecent={(p) => use(p.path)}
         chats={recentChats.map(([key, item]) => ({ key, title: chatTitle(item), running: !!item.turnId }))} activeChat={chatKey} newChat={newChat} openChat={openChat} deleteChat={deleteChat}
         collapsed={collapsed} setCollapsed={setCollapsed} overlay={overlay} setOverlay={setOverlay} side={prefs.sidebar} />}
       <div className="main-col">
@@ -235,7 +246,6 @@ export default function App() {
             <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
               {showingEditor && <Mark />}
               <span className="font-mono" style={{ fontSize: 12, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{tildePath(project.path, user)}</span>
-              {branch && <span className="font-mono" style={{ fontSize: 12, color: "var(--text-secondary)" }}>{branch}</span>}
             </div>
           ) : (
             <div style={{ fontSize: 12, color: "var(--text-muted)" }}>No project open</div>
@@ -288,7 +298,7 @@ export default function App() {
           : nav === "settings" || showingEditor ? null
           : <div className="chat-workspace">
             <div className="chat-content">
-              <Chat key={chatKey} project={project} recent={recent} user={user} branch={branch} refreshBranch={() => project && gitBranch(project.path).then(setBranch)} providers={providers} open={pickFolder} openSettings={(page) => { setSettingsPage(page); setNav("settings"); }}
+              <Chat key={chatKey} project={project} recent={recent} user={user} providers={providers} open={pickFolder} openSettings={openSettings}
                 access={access} setAccess={(provider, value) => setAccess((modes) => ({ ...modes, [provider]: value }))}
                 agent={{ chat, trust, hasSharedConfig, skills: skills.filter((skill) => skill.ready).map((skill) => skill.name),
                   onTrust,
@@ -307,17 +317,23 @@ export default function App() {
         {editorOpened && <div className="editor-host" hidden={!showingEditor}>
           <Suspense fallback={<div className="editor-welcome" role="status">Loading editor…</div>}>
             <Editor key={projectPath} project={project} workspace={workspace} update={updateWorkspace} openProject={pickFolder} recent={recent} user={user} openRecent={(p) => use(p.path)} goChat={() => setMode("chat")}
-              panels={panels} setPanels={setPanels} chat={chat} branch={branch}
+              panels={panels} setPanels={setPanels} chat={chat}
               ask={(prompt) => {
                 const provider = chat.lastTurn?.provider ?? "claude";
                 if (project) void agents.send(project.path, { provider, prompt }, access[provider], storedFp, false, undefined, chatKey);
               }}
               stop={() => project && agents.stop(chatKey)}
-              removeFollowUp={(id) => agents.removeFollowUp(chatKey, id)} resumeFollowUps={() => agents.resumeFollowUps(chatKey)}
-              status={`${(chat.turnId ? 1 : 0) + projectTasks.filter((t) => t.status === "running").length} active agents · ${providers?.filter(isReady).length ?? 0} providers connected`} />
+              removeFollowUp={(id) => agents.removeFollowUp(chatKey, id)} resumeFollowUps={() => agents.resumeFollowUps(chatKey)} />
           </Suspense>
         </div>}
       </div>
+    </div>
+      {nav === "chat" && !taskBoard && <StatusBar key={projectPath} path={projectPath}
+        locked={turnRunning || workspace.files.some((file) => file.text !== file.saved)}
+        terminal={showingEditor ? panels.terminal : chatTerminal}
+        toggleTerminal={() => showingEditor ? setPanels((p) => ({ ...p, terminal: !p.terminal })) : setChatTerminal((open) => !open)}
+        active={Object.values(running).reduce((sum, count) => sum + count, 0)} connected={connected}
+        openLogs={() => openSettings("Logs")} openAgents={() => go("agents")} openConnections={() => openSettings("Connections")} />}
     </div>
       <Toasts />
       {agents.usageProvider && <UsageDialog key={agents.usageProvider} provider={agents.usageProvider} onClose={agents.closeUsage} />}

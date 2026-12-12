@@ -242,16 +242,32 @@ pub async fn git_checkout(path: String, branch: String) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
+#[derive(Debug, PartialEq, Serialize)]
+pub struct GitBranch {
+    name: String,
+    pub(crate) ahead: Option<u64>,
+}
+
 #[tauri::command]
-pub fn git_branch(path: String) -> Option<String> {
-    let dot = Path::new(&path).join(".git");
+pub async fn git_branch(path: String) -> Result<Option<GitBranch>, String> {
+    tauri::async_runtime::spawn_blocking(move || read_branch(&path)).await.map_err(|e| e.to_string())
+}
+
+pub(crate) fn read_branch(path: &str) -> Option<GitBranch> {
+    let dot = Path::new(path).join(".git");
     let git_dir = match std::fs::read_to_string(&dot) {
         Ok(f) => dot.parent()?.join(f.trim().strip_prefix("gitdir:")?.trim()),
         Err(_) => dot,
     };
     let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
     let head = head.trim();
-    Some(head.strip_prefix("ref: refs/heads/").map_or_else(|| head.chars().take(7).collect(), str::to_string))
+    let Some(name) = head.strip_prefix("ref: refs/heads/") else {
+        return Some(GitBranch { name: head.chars().take(7).collect(), ahead: None });
+    };
+    // Sin rama de seguimiento, la distancia es desconocida, no cero.
+    let ahead = git(path, &["rev-list", "--count", "@{upstream}..HEAD", "--"])
+        .ok().and_then(|value| value.trim().parse().ok());
+    Some(GitBranch { name: name.to_owned(), ahead })
 }
 
 #[tauri::command]
@@ -290,10 +306,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("phobos-git-{}", std::process::id()));
         std::fs::create_dir_all(dir.join(".git")).unwrap();
         std::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/feat/jwt-auth\n").unwrap();
-        assert_eq!(git_branch(dir.display().to_string()).as_deref(), Some("feat/jwt-auth"));
+        assert_eq!(read_branch(dir.to_str().unwrap()), Some(GitBranch { name: "feat/jwt-auth".into(), ahead: None }));
         std::fs::write(dir.join(".git/HEAD"), "0123456789abcdef\n").unwrap();
-        assert_eq!(git_branch(dir.display().to_string()).as_deref(), Some("0123456"));
-        assert_eq!(git_branch("/nonexistent-phobos".into()), None);
+        assert_eq!(read_branch(dir.to_str().unwrap()), Some(GitBranch { name: "0123456".into(), ahead: None }));
+        assert_eq!(read_branch("/nonexistent-phobos"), None);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

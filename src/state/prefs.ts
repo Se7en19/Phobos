@@ -15,6 +15,8 @@ export type Prefs = {
   /** "provider" ids; el modelo y el esfuerzo salen de `models`. */
   defaultChat: string;
   models: Record<string, ModelPref>;
+  favoriteModels?: string[];
+  modelEfforts?: Record<string, Effort>;
   editorFont: string; fontSize: number; shell: string; scrollback: number;
   keys: Record<string, string>;
   verbose: boolean; projectsFolder: string;

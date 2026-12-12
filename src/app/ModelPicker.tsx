@@ -1,97 +1,156 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Icon } from "../ui/Icon";
+import { useEffect, useState } from "react";
+import { Check, ChevronDown, ChevronRight, Search, Star } from "lucide-react";
 import { VendorIcon, vendorName } from "../ui/vendors";
-import { listModels, providerColor, providerNames, type ModelOption, type ProviderId } from "../ipc";
-import { EFFORTS, updatePrefs, loadPrefs, type Effort } from "../state/prefs";
+import { Popover } from "../ui/Popover";
+import { listModels, providerNames, type ModelOption, type ProviderId } from "../ipc";
+import { EFFORTS, type Prefs, type Effort } from "../state/prefs";
 
 const ORDER: ProviderId[] = ["claude", "codex", "opencode", "command"];
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+const keyOf = (o: ModelOption) => `${o.provider}/${o.id}`;
+const brands = { claude: "anthropic", codex: "openai", command: "command-code", opencode: "opencode" };
 
-// Una sección por proveedor del modelo (Anthropic, OpenAI, Google…) con su marca oficial;
-// cada una indica con qué CLI se ejecuta. Los modelos salen de los propios CLI, no de una lista fija.
-export function ModelPicker({ provider, model, effort, ready, disabled, pick }: {
-  provider: ProviderId; model: string; effort?: string; ready: (id: ProviderId) => boolean; disabled: boolean; pick: (provider: ProviderId, model: string) => void;
+function Badge({ vendor }: { vendor: string }) {
+  return <span className="model-badge" data-vendor={vendor}><VendorIcon vendor={vendor} size={14} /></span>;
+}
+
+export type ModelPreferences = Pick<Prefs, "models" | "modelEfforts" | "favoriteModels">;
+
+export function modelEffort(prefs: ModelPreferences, provider: ProviderId, model: string) {
+  if (!EFFORTS[provider].length) return;
+  return prefs.modelEfforts?.[`${provider}/${model}`] ?? prefs.models[provider]?.effort;
+}
+
+export function ModelPicker({ provider, model, auto, setAuto, prefs, updatePrefs, catalog, ready, disabled, pick }: {
+  provider: ProviderId; model: string; auto: boolean; setAuto: (auto: boolean) => void;
+  prefs: ModelPreferences; updatePrefs: (change: Partial<ModelPreferences>) => void; catalog?: ModelOption[];
+  ready: (id: ProviderId) => boolean; disabled: boolean; pick: (provider: ProviderId, model: string) => void;
 }) {
-  const [options, setOptions] = useState<ModelOption[]>([]);
+  const [loaded, setOptions] = useState<ModelOption[]>([]);
   const [query, setQuery] = useState("");
-  const button = useRef<HTMLButtonElement>(null);
-  const pop = useRef<HTMLDivElement>(null);
+  const [onlyFav, setOnlyFav] = useState(false);
+  const [hover, setHover] = useState<{ item: ModelOption; bottom: number }>();
+  const options = catalog ?? loaded;
+  const effort = modelEffort(prefs, provider, model);
+  const favorites = prefs.favoriteModels ?? [];
   useEffect(() => {
-    // Un proveedor sin lista propia (Command Code) entra con su modelo por defecto para poder elegirlo.
-    const withDefaults = (list: ModelOption[]) => ORDER.flatMap((id) => {
+    if (catalog) return;
+    // Los CLI sin catálogo siguen disponibles con su modelo predeterminado.
+    void listModels().catch(() => []).then((list) => setOptions(ORDER.flatMap((id) => {
       const own = list.filter((o) => o.provider === id);
-      return own.length ? own : [{ provider: id, vendor: id === "command" ? "command-code" : id, id: "", label: providerNames[id] }];
-    });
-    void listModels().then((l) => setOptions(withDefaults(l)), () => setOptions(withDefaults([])));
-  }, []);
+      return own.length ? own : [{ provider: id, vendor: brands[id], id: "", label: providerNames[id] }];
+    })));
+  }, [catalog]);
 
   const current = options.find((o) => o.provider === provider && o.id === model);
   const shown = model ? current?.label ?? model : providerNames[provider];
+  const favCount = options.filter((o) => favorites.includes(keyOf(o))).length;
+  const effortOf = (o: ModelOption) => modelEffort(prefs, o.provider, o.id);
+  const q = query.trim().toLowerCase();
+  const visible = options.filter((o) => (!onlyFav || favorites.includes(keyOf(o)))
+    && `${o.label} ${o.id} ${vendorName(o.vendor)} ${providerNames[o.provider]} ${effortOf(o) ?? ""}`.toLowerCase().includes(q));
 
-  const groups = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const map = new Map<string, ModelOption[]>();
-    for (const o of options) {
-      if (q && !`${o.label} ${o.id} ${vendorName(o.vendor)}`.toLowerCase().includes(q)) continue;
-      const key = `${o.provider}/${o.vendor}`;
-      map.set(key, [...(map.get(key) ?? []), o]);
-    }
-    return [...map.entries()].sort(([a], [b]) => ORDER.indexOf(a.split("/")[0] as ProviderId) - ORDER.indexOf(b.split("/")[0] as ProviderId));
-  }, [options, query]);
+  function showEffort(item: ModelOption, row: HTMLElement) {
+    if (!ready(item.provider) || !EFFORTS[item.provider].length) return setHover(undefined);
+    const panel = row.closest("[popover]")!.getBoundingClientRect();
+    setHover({ item, bottom: Math.max(0, Math.min(panel.height - 226, panel.bottom - row.getBoundingClientRect().bottom)) });
+  }
 
-  const place = () => {
-    const r = button.current!.getBoundingClientRect();
-    pop.current!.style.right = `${Math.max(8, Math.min(innerWidth - r.right, innerWidth - 348))}px`;
-    pop.current!.style.bottom = `${innerHeight - r.top + 8}px`;
-  };
-  const choose = (p: ProviderId, id: string) => { pick(p, id); pop.current?.hidePopover(); };
-  const prefs = loadPrefs();
-  const efforts = EFFORTS[provider];
-  const setEffort = (e: Effort) => updatePrefs({ models: { ...prefs.models, [provider]: { model: prefs.models[provider]?.model ?? "", effort: e } } });
+  function select(item: ModelOption, close: () => void, level?: Effort) {
+    if (level) updatePrefs({ modelEfforts: { ...prefs.modelEfforts, [keyOf(item)]: level } });
+    pick(item.provider, item.id);
+    close();
+  }
 
   return (
-    <>
-      <button ref={button} type="button" className="tray-model" disabled={disabled} popoverTarget="model-pop" aria-label={`Model: ${providerNames[provider]} ${shown}`}>
-        <span className="tray-model-name">{shown}</span>
-        {effort && efforts.length > 0 && <span className="tray-model-effort">{cap(effort)}</span>}
-      </button>
-      <div ref={pop} id="model-pop" popover="auto" className="model-pop model-picker"
-        onBeforeToggle={(e) => { if (e.newState === "open") { place(); setQuery(""); } }}>
-        <div className="picker-search">
-          <Icon name="search" size={14} />
-          <input type="text" aria-label="Search models" placeholder="Search models" value={query} maxLength={80} onChange={(e) => setQuery(e.target.value)} />
-        </div>
-        <div className="picker-list" role="listbox" aria-label="Models">
-          {groups.map(([key, items]) => {
-            const [p, v] = [items[0].provider, items[0].vendor];
-            return (
-              <div key={key} role="group" aria-label={`${vendorName(v)} via ${providerNames[p]}`}>
-                <div className="picker-head">
-                  <VendorIcon vendor={v} size={14} /><span>{vendorName(v)}</span>
-                  <span className="picker-via"><span className="dot-6" style={{ background: providerColor(p) }} />{providerNames[p]}{!ready(p) && <span className="picker-unavailable">Unavailable</span>}</span>
-                </div>
-                {items.map((o) => (
-                  <button key={o.id} type="button" role="option" aria-selected={provider === p && model === o.id} className="picker-row" disabled={!ready(p)} onClick={() => choose(p, o.id)}>
-                    <span>{o.label}</span>
-                    {provider === p && model === o.id && <Icon name="check" size={14} />}
-                  </button>
-                ))}
+    <div className="model-control" data-auto={auto || undefined}>
+      <Popover id="model-pop" width={300} label={`Model: ${providerNames[provider]} ${auto ? "Auto" : shown}`} disabled={disabled} onLeave={() => setHover(undefined)}
+        onOpen={() => { setQuery(""); setOnlyFav(favCount > 0); setHover(undefined); }}
+        trigger={<>
+          {!auto && <Badge vendor={current?.vendor ?? brands[provider]} />}
+          <span className="tray-model-name">{auto ? "Auto" : shown}</span>
+          {!auto && effort && EFFORTS[provider].length > 0 && <span className="tray-model-effort">{cap(effort)}</span>}
+          <ChevronDown size={13} />
+        </>}>
+        {(close) => (
+          <>
+            <div className="model-tools" onMouseEnter={() => setHover(undefined)} onFocus={() => setHover(undefined)}>
+              <label className="picker-search">
+                <Search size={15} />
+                <input type="search" aria-label="Search models" placeholder="Search models" value={query} maxLength={80} onChange={(e) => { setQuery(e.target.value); setHover(undefined); }} />
+              </label>
+              <button type="button" role="switch" aria-checked={auto} className="model-auto" title={`Use ${providerNames[provider]}'s default model and effort`}
+                onClick={() => { setAuto(!auto); close(); }}>
+                <span>Auto <small>{providerNames[provider]}</small></span><span className="model-switch" />
+              </button>
+              <div className="picker-tabs" role="group" aria-label="Filter models">
+                <button type="button" aria-pressed={onlyFav} onClick={() => setOnlyFav(true)}><Star size={13} />Favorites <span>{favCount}</span></button>
+                <button type="button" aria-pressed={!onlyFav} onClick={() => setOnlyFav(false)}>All <span>{options.length}</span></button>
               </div>
-            );
-          })}
-          {groups.length === 0 && <div className="picker-empty">{options.length ? "No model matches" : "Loading models…"}</div>}
-        </div>
-        <div className="picker-foot">
-          {model ? <button type="button" className="btn btn-secondary" style={{ height: 28, padding: "0 10px" }} onClick={() => choose(provider, "")}>Reset model</button> : <span />}
-          {efforts.length > 0 && (
-            <label className="picker-effort"><span>Effort</span>
-              <select className="select" value={effort ?? "medium"} onChange={(e) => setEffort(e.target.value as Effort)}>
-                {efforts.map((e) => <option key={e} value={e}>{cap(e)}</option>)}
-              </select>
-            </label>
-          )}
-        </div>
-      </div>
-    </>
+            </div>
+            <div className="picker-list" role="group" aria-label="Models" onScroll={() => setHover(undefined)}>
+              {ORDER.map((id) => {
+                const items = visible.filter((o) => o.provider === id);
+                if (!items.length) return null;
+                const available = ready(id);
+                return (
+                  <div key={id} className="model-group" role="group" aria-label={providerNames[id]}>
+                    <div className="model-group-heading" onMouseEnter={() => setHover(undefined)}>
+                      <Badge vendor={brands[id]} />{providerNames[id]}
+                      <span>{available ? items.length : "Unavailable"}</span>
+                    </div>
+                    {items.map((o) => {
+                      const key = keyOf(o);
+                      const selected = !auto && provider === o.provider && model === o.id;
+                      const fav = favorites.includes(key);
+                      const level = effortOf(o);
+                      const via = `${o.label} · ${providerNames[o.provider]}${available ? "" : " · Unavailable"}`;
+                      return (
+                        <div key={key} className="model-row" data-active={hover?.item === o || undefined} title={via}
+                          onMouseEnter={(e) => !q && showEffort(o, e.currentTarget)} onFocus={(e) => showEffort(o, e.currentTarget)}>
+                          <button type="button" aria-pressed={selected} aria-label={via} disabled={!available} onClick={() => select(o, close)}>
+                            <span className="tray-model-name">{o.id ? o.label : "Default"}</span>
+                            {id === "opencode" && o.id && <small>{vendorName(o.vendor)}</small>}
+                            {level && <small>{cap(level)}</small>}
+                          </button>
+                          <button type="button" className="fav-star" aria-label={`Favorite ${via}`} aria-pressed={fav}
+                            onClick={() => { setHover(undefined); updatePrefs({ favoriteModels: fav ? favorites.filter((k) => k !== key) : [...favorites, key] }); }}>
+                            <Star size={13} />
+                          </button>
+                          {selected && <Check size={15} />}
+                          {available && !!EFFORTS[o.provider].length &&
+                            <button type="button" aria-label={`Effort for ${o.label}`} onClick={(e) => {
+                              showEffort(o, e.currentTarget);
+                              requestAnimationFrame(() => document.querySelector<HTMLButtonElement>("#model-pop .model-effort button")?.focus());
+                            }}><ChevronRight size={13} /></button>}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+              {!visible.length && <div className="picker-empty">{!options.length ? "Loading models…" : onlyFav && !favCount ? "Choose All to star a model." : "No matching models"}</div>}
+            </div>
+            {model && !auto && <button type="button" className="reset-model" onClick={() => { pick(provider, ""); close(); }}>Reset model</button>}
+            {hover && (
+              <div className="model-effort" style={{ bottom: hover.bottom }} role="group" aria-label={`Effort for ${hover.item.label}`}>
+                <div>Effort</div>
+                {EFFORTS[hover.item.provider].map((e) =>
+                  <button key={e} type="button" aria-pressed={effortOf(hover.item) === e} onClick={() => select(hover.item, close, e)}>
+                    {cap(e)}{effortOf(hover.item) === e && <Check size={15} />}
+                  </button>)}
+                {prefs.modelEfforts?.[keyOf(hover.item)] && <button type="button" onClick={() => {
+                  const modelEfforts = { ...prefs.modelEfforts };
+                  delete modelEfforts[keyOf(hover.item)];
+                  updatePrefs({ modelEfforts });
+                  select(hover.item, close);
+                }}>Default</button>}
+              </div>
+            )}
+          </>
+        )}
+      </Popover>
+      {auto && <button type="button" disabled={disabled} className="model-switch" aria-label="Turn off auto model selection" onClick={() => setAuto(false)} />}
+    </div>
   );
 }

@@ -16,7 +16,7 @@ export type Msg =
 
 /** shown: lo que el chat muestra del turno (texto con marcadores y archivos), no lo que recibe el CLI. */
 export type Shown = { text: string; files: string[]; pasted: Record<string, string> };
-export type TurnRequest = { provider: ProviderId; prompt: string; shown?: Shown; model?: string; effort?: string; images?: string[]; planPath?: string; skill?: string };
+export type TurnRequest = { provider: ProviderId; prompt: string; shown?: Shown; model?: string; modelBeforeAuto?: string; effort?: string; images?: string[]; planPath?: string; skill?: string };
 export type FollowUp = { id: string; request: TurnRequest; access: AgentAccess; trustedFingerprint?: string };
 export type ChatState = { messages: Msg[]; sessionId?: string; turnId?: string; lastTurn?: TurnRequest; projectPath?: string; updatedAt?: number; followUps?: FollowUp[]; followUpsPaused?: boolean };
 export const emptyChat: ChatState = { messages: [] };
@@ -137,7 +137,7 @@ export function restoreChats(raw: unknown): Record<string, ChatState> {
       if (!item || typeof item.id !== "string" || typeof item.request?.prompt !== "string" || !Object.hasOwn(providerNames, item.request.provider)) return [];
       const legacy = item as FollowUp & { autoEdit?: boolean };
       const access = item.access ?? (typeof legacy.autoEdit === "boolean" ? legacy.autoEdit ? "edit" : "standard" : undefined);
-      return access === "standard" || access === "edit" || access === "plan" ? [{ ...item, access }] : [];
+      return access === "standard" || access === "edit" || access === "plan" || access === "auto" ? [{ ...item, access }] : [];
     }) : undefined;
     out[key] = { messages, sessionId: c.sessionId, lastTurn: c.lastTurn, projectPath: c.projectPath, updatedAt: c.updatedAt, followUps, followUpsPaused: !!followUps?.length };
   }

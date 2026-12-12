@@ -9,6 +9,7 @@ import "./styles/phobos.css";
 import "./styles/app.css";
 import "./styles/settings.css";
 import "./styles/composer.css";
+import "./styles/ai-composer.css";
 import { applyPrefs, loadPrefs, watchSystemTheme } from "./state/prefs";
 import App from "./App";
 

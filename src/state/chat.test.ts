@@ -114,8 +114,8 @@ test("queued follow-ups resume the same conversation in order after the active t
 
 test("la cola conserva la planificación y nunca restaura acceso total", () => {
   const item = { id: "1", request: { provider: "codex", prompt: "Revisa" } };
-  const followUps = [{ ...item, access: "full" }, { ...item, access: "plan" }, { ...item, autoEdit: false }];
-  expect(restoreChats({ key: { messages: [], followUps } }).key.followUps?.map((m) => m.access)).toEqual(["plan", "standard"]);
+  const followUps = [{ ...item, access: "full" }, { ...item, access: "plan" }, { ...item, access: "auto" }, { ...item, autoEdit: false }];
+  expect(restoreChats({ key: { messages: [], followUps } }).key.followUps?.map((m) => m.access)).toEqual(["plan", "auto", "standard"]);
 });
 
 test("el mensaje del usuario guarda lo pegado aparte y el contexto lo expande", () => {

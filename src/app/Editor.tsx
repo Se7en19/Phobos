@@ -153,7 +153,7 @@ function Welcome({ project, recent, user, openProject, openRecent, openFile, goC
   );
 }
 
-export default function Editor({ project, workspace, update, openProject, recent, user, openRecent, goChat, panels, setPanels, chat, ask, stop, branch, status, removeFollowUp, resumeFollowUps }: {
+export default function Editor({ project, workspace, update, openProject, recent, user, openRecent, goChat, panels, setPanels, chat, ask, stop, removeFollowUp, resumeFollowUps }: {
   recent: Project[]; user: string; openRecent: (p: Project) => void; goChat: () => void;
   project: Project | null;
   workspace: Workspace;
@@ -166,8 +166,6 @@ export default function Editor({ project, workspace, update, openProject, recent
   stop: () => void;
   removeFollowUp: (id: string) => void;
   resumeFollowUps: () => void;
-  branch: string | null;
-  status: string;
 }) {
   const [refresh, setRefresh] = useState(0);
   const terminal = panels.terminal;
@@ -181,7 +179,6 @@ export default function Editor({ project, workspace, update, openProject, recent
   if (!project) return (
     <div className="editor-workspace">
       <div className="ide-body"><main className="editor-main"><Welcome project={null} recent={recent} user={user} openProject={openProject} openRecent={openRecent} goChat={goChat} /></main></div>
-      <footer className="statusbar"><span>no repository</span><span>{status}</span></footer>
     </div>
   );
   const path = project.path;
@@ -274,10 +271,6 @@ export default function Editor({ project, workspace, update, openProject, recent
         </main>
         {panels.agent && <FileChat chat={chat} file={workspace.active} provider={lastProvider} ask={ask} stop={stop} removeFollowUp={removeFollowUp} resumeFollowUps={resumeFollowUps} close={() => setPanels((p) => ({ ...p, agent: false }))} />}
       </div>
-      <footer className="statusbar">
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Icon name="git-branch" size={12} />{branch ?? "no repository"}</span>
-        <span>{status}</span>
-      </footer>
     </div>
   );
 }

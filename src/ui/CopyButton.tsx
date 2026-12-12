@@ -1,24 +1,28 @@
 import { useEffect, useRef, useState } from "react";
-import { Icon } from "./Icon";
+import { Check, Copy } from "lucide-react";
 
 // Copia y lo confirma en el mismo sitio: el icono pasa a check y el texto de estado lo anuncia.
 // No se desactiva mientras avisa: copiar dos veces no hace daño y permite reintentar si falla.
-export function CopyButton({ text, label }: { text: string; label: string }) {
+export function CopyButton({ text, label, showLabel, onCopy }: { text: string; label: string; showLabel?: boolean; onCopy?: () => void }) {
   const [state, setState] = useState<"" | "Copied" | "Copy failed">("");
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   async function copy() {
     clearTimeout(timer.current);
-    try { await navigator.clipboard.writeText(text); setState("Copied"); }
-    catch { setState("Copy failed"); }
+    let copied = false;
+    try { await navigator.clipboard.writeText(text); copied = true; }
+    catch { /* Se anuncia el fallo junto al botón. */ }
+    setState(copied ? "Copied" : "Copy failed");
     timer.current = setTimeout(() => setState(""), 1600);
+    if (copied) onCopy?.();
   }
   return (
     <span className="copy">
       <button type="button" className="viewer-btn" aria-label={label} data-copied={state === "Copied" || undefined} onClick={() => void copy()}>
-        <Icon name={state === "Copied" ? "check" : "copy"} size={14} />
+        {state === "Copied" ? <Check size={14} /> : <Copy size={14} />}
+        {showLabel && (state || "Copy")}
       </button>
-      <span className="copy-tip" role="status">{state}</span>
+      <span className={showLabel ? "sr-only" : "copy-tip"} role="status">{state}</span>
     </span>
   );
 }

@@ -8,7 +8,7 @@ import { providerColor, providerNames, type AgentAccess, type ProviderStatus } f
 import { timeAgo, tildePath, type Project } from "../state/projects";
 import type { Msg } from "../state/chat";
 import AIReasoning from "../components/ui/kokonut-ai-reasoning";
-import { MessageText } from "./MessageText";
+import StreamingMessage from "@/components/ui/streaming-message";
 import { UserMessage } from "./Attachments";
 
 export function NoProject({ recent, user, open, openRecent, title = "No project open" }: { recent: Project[]; user: string; open: () => void; openRecent: (p: Project) => void; title?: string }) {
@@ -54,7 +54,7 @@ function Assistant({ m, onRetry }: { m: Extract<Msg, { role: "assistant" }>; onR
         {m.durationMs !== undefined && <span className="tabular-nums" style={{ fontSize: 12, color: "var(--text-muted)" }}>{fmtSecs(m.durationMs)}</span>}
       </div>
       {(m.status === "streaming" || m.tools.length > 0) && <AIReasoning activity className="max-w-none" steps={m.tools.map((tool, i) => ({ id: String(i), kind: tool.thought ? "thought" : "tool", text: tool.thought ? tool.summary : `${tool.name}${tool.summary ? `: ${tool.summary}` : ""}` }))} streaming={m.status === "streaming"} seconds={m.durationMs === undefined ? undefined : m.durationMs / 1000} />}
-      {m.text && <MessageText text={m.text} />}
+      {(m.text || m.status === "streaming") && <StreamingMessage content={m.text} streaming={m.status === "streaming"} />}
       {m.status === "error" && (
         <div className="banner banner-error" role="alert">
           <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
@@ -92,7 +92,7 @@ function Conversation({ agent, access }: { agent: Agent; access: AgentAccess }) 
   );
 }
 
-export function Chat(p: { project: Project | null; recent: Project[]; user: string; branch: string | null; refreshBranch: () => void; providers: ProviderStatus[] | null; agent: Agent; open: () => void; openRecent: (p: Project) => void; openSettings: (page: string) => void; access: AccessModes; setAccess: (provider: keyof AccessModes, value: AgentAccess) => void }) {
+export function Chat(p: { project: Project | null; recent: Project[]; user: string; providers: ProviderStatus[] | null; agent: Agent; open: () => void; openRecent: (p: Project) => void; openSettings: (page: string) => void; access: AccessModes; setAccess: (provider: keyof AccessModes, value: AgentAccess) => void }) {
   const prefs = usePrefs();
   // Una frase por chat nuevo: se elige al montar el estado vacío y no cambia mientras se escribe.
   const [phrase, setPhrase] = useState(() => greet(prefs.profileName.trim() || p.user, undefined, undefined, p.project?.name));
@@ -100,7 +100,7 @@ export function Chat(p: { project: Project | null; recent: Project[]; user: stri
   const wasEmpty = useRef(empty);
   useEffect(() => { if (empty && !wasEmpty.current) setPhrase(greet(prefs.profileName.trim() || p.user, undefined, undefined, p.project?.name)); wasEmpty.current = empty; }, [empty, prefs.profileName, p.user, p.project?.name]);
   if (!p.project) return <NoProject recent={p.recent} user={p.user} open={p.open} openRecent={p.openRecent} />;
-  const composer = <Composer project={p.project} recent={p.recent} user={p.user} branch={p.branch} refreshBranch={p.refreshBranch} openProject={p.openRecent} pickFolder={p.open} providers={p.providers} agent={p.agent} access={p.access} setAccess={p.setAccess} openSettings={p.openSettings} />;
+  const composer = <Composer project={p.project} recent={p.recent} user={p.user} openProject={p.openRecent} pickFolder={p.open} providers={p.providers} agent={p.agent} access={p.access} setAccess={p.setAccess} openSettings={p.openSettings} />;
   const lastProvider = p.agent.chat.lastTurn?.provider;
   const retryAccess = lastProvider ? p.access[lastProvider] : "standard";
   if (!empty) return (<><Conversation agent={p.agent} access={retryAccess} />{composer}</>);

@@ -1,3 +1,4 @@
+import { Blocks, BookOpenText, Cable, Cpu, FolderCog, Lightbulb, Network, SlidersHorizontal, Workflow, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Icon } from "../ui/Icon";
 import type { IconName } from "../ui/icons";
@@ -11,6 +12,10 @@ export type NavTarget = "chat" | "agents" | "workspaces" | "integrations" | "boa
 type Props = {
   active: NavTarget;
   go: (t: NavTarget) => void;
+  openSettings: (page: string) => void;
+  skillCount?: number;
+  servers?: number;
+  connected: number;
   user: string;
   project: Project | null;
   recent: Project[];
@@ -57,6 +62,16 @@ function NavRow({ on, active, icon, children }: { on: () => void; active?: boole
 }
 
 export function Sidebar(p: Props) {
+  const setup: [string, string, LucideIcon, number?][] = [
+    ["Project settings", "Project preferences", FolderCog],
+    ["Connections", "AI providers", Cable, p.connected],
+    ["Models & defaults", "Models", Cpu],
+    ["Plugins", "Plugins", Blocks],
+    ["MCP servers", "MCP servers", Network, p.servers],
+    ["Skills", "Skills", Lightbulb, p.skillCount],
+    ["Rules", "Project instructions", BookOpenText],
+    ["Hooks", "Automation hooks", Workflow],
+  ];
   const go = (t: NavTarget) => { p.setOverlay(false); p.go(t); };
   return (
     <>
@@ -76,36 +91,50 @@ export function Sidebar(p: Props) {
             </div>
           </div>
 
-          <div className="scroll-area" style={{ padding: "12px 8px" }}>
-            <nav aria-label="Primary" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-              {NAV.map(([t, label, icon]) => (
-                <NavRow key={t} on={() => t === "chat" ? (p.setOverlay(false), p.newChat()) : go(t)} active={p.active === t} icon={<Icon name={icon} />}>{label}</NavRow>
-              ))}
-            </nav>
-
-            <div className="section-label">Projects</div>
-            {p.recent.length === 0 ? (
-              <div style={{ padding: "4px 8px", fontSize: 13, color: "var(--text-muted)" }}>No projects yet</div>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                {p.recent.map((r) => (
-                  <NavRow key={r.path} on={() => { p.setOverlay(false); p.openRecent(r); }} active={p.project?.path === r.path}
-                    icon={<Icon name={p.project?.path === r.path ? "folder-open" : "folder"} />}>{r.name}</NavRow>
+          <div className="sidebar-body">
+            <div className="scroll-area" style={{ padding: "12px 8px" }}>
+              <nav aria-label="Primary" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                {NAV.map(([t, label, icon]) => (
+                  <NavRow key={t} on={() => t === "chat" ? (p.setOverlay(false), p.newChat()) : go(t)} active={p.active === t} icon={<Icon name={icon} />}>{label}</NavRow>
                 ))}
-              </div>
-            )}
+              </nav>
 
-            {p.project && (
-              <>
-                <div className="recent-chats-heading"><span className="section-label">Recent</span><button type="button" className="recent-chat-action" aria-label="New chat" title="New chat" onClick={() => { p.setOverlay(false); p.newChat(); }}><Icon name="plus" size={14} /></button></div>
-                {p.chats.length === 0 ? <div style={{ padding: "4px 8px", fontSize: 13, color: "var(--text-muted)" }}>No chats yet</div> : p.chats.map((chat) => (
-                  <div key={chat.key} className={`recent-chat${p.activeChat === chat.key && p.active === "chat" ? " is-active" : ""}`}>
-                    <button type="button" className="recent-chat-open" aria-current={p.activeChat === chat.key && p.active === "chat" ? "page" : undefined} title={chat.title} onClick={() => { p.setOverlay(false); p.openChat(chat.key); }}>{chat.title}</button>
-                    <Menu label={`Options for ${chat.title}`} triggerClassName="recent-chat-action" triggerContent={<Icon name="more-horizontal" size={16} />} items={[{ label: "Delete chat", danger: true, disabled: chat.running, onSelect: () => p.deleteChat(chat.key) }]} />
-                  </div>
+              <div className="section-label">Projects</div>
+              {p.recent.length === 0 ? (
+                <div style={{ padding: "4px 8px", fontSize: 13, color: "var(--text-muted)" }}>No projects yet</div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                  {p.recent.map((r) => (
+                    <NavRow key={r.path} on={() => { p.setOverlay(false); p.openRecent(r); }} active={p.project?.path === r.path}
+                      icon={<Icon name={p.project?.path === r.path ? "folder-open" : "folder"} />}>{r.name}</NavRow>
+                  ))}
+                </div>
+              )}
+
+              {p.project && (
+                <>
+                  <div className="recent-chats-heading"><span className="section-label">Recent</span><button type="button" className="recent-chat-action" aria-label="New chat" title="New chat" onClick={() => { p.setOverlay(false); p.newChat(); }}><Icon name="plus" size={14} /></button></div>
+                  {p.chats.length === 0 ? <div style={{ padding: "4px 8px", fontSize: 13, color: "var(--text-muted)" }}>No chats yet</div> : p.chats.map((chat) => (
+                    <div key={chat.key} className={`recent-chat${p.activeChat === chat.key && p.active === "chat" ? " is-active" : ""}`}>
+                      <button type="button" className="recent-chat-open" aria-current={p.activeChat === chat.key && p.active === "chat" ? "page" : undefined} title={chat.title} onClick={() => { p.setOverlay(false); p.openChat(chat.key); }}>{chat.title}</button>
+                      <Menu label={`Options for ${chat.title}`} triggerClassName="recent-chat-action" triggerContent={<Icon name="more-horizontal" size={16} />} items={[{ label: "Delete chat", danger: true, disabled: chat.running, onSelect: () => p.deleteChat(chat.key) }]} />
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
+
+            <details className="sidebar-setup" open>
+              <summary><SlidersHorizontal size={15} />Agent setup<Icon name="chevron-down" size={14} /></summary>
+              <nav aria-label="Agent setup">
+                {setup.map(([page, label, Glyph, count]) => (
+                  <button type="button" className="nav-row" key={page} onClick={() => { p.setOverlay(false); p.openSettings(page); }}>
+                    <Glyph size={15} aria-hidden="true" /><span style={ellipsis}>{label}</span>
+                    {count !== undefined && count > 0 && <small className="tabular-nums">{count}</small>}
+                  </button>
                 ))}
-              </>
-            )}
+              </nav>
+            </details>
           </div>
         </div>
 

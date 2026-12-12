@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import StreamingMessage from "@/components/ui/streaming-message";
 import { Icon } from "../ui/Icon";
 import { Viewer } from "../ui/Viewer";
 import { CopyButton } from "../ui/CopyButton";
@@ -11,6 +12,7 @@ const baseName = (f: string) => f.slice(f.lastIndexOf("/") + 1);
 
 export function UserMessage({ message }: { message: Extract<Msg, { role: "user" }> }) {
   const { images = [], files = [], text, pasted } = message;
+  const collapsed = pasted && Object.keys(pasted).some((key) => text.includes(key));
   const photos = files.filter((path) => IMAGE.test(path));
   const documents = files.filter((path) => !IMAGE.test(path));
 
@@ -23,14 +25,14 @@ export function UserMessage({ message }: { message: Extract<Msg, { role: "user" 
         </ul>
       )}
       {(text || documents.length > 0) && (
-        <div className="card">
+        <StreamingMessage role="user" content={collapsed ? "" : text}>
           {documents.length > 0 && (
             <ul className="msg-attachments" aria-label="Attachments">
               {documents.map((path) => <li key={path}><Attachment path={path} /></li>)}
             </ul>
           )}
-          {text && <div className="msg-text"><PastedText text={text} pasted={pasted} /></div>}
-        </div>
+          {collapsed && <div className="msg-text"><PastedText text={text} pasted={pasted} /></div>}
+        </StreamingMessage>
       )}
     </div>
   );

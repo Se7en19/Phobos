@@ -23,6 +23,7 @@ export function TrustDialog({ path, onTrust, onClose }: { path: string; onTrust:
         <p style={{ margin: 0 }}>
           Phobos sends shared rules and the selected skill to the active provider. Claude Code and Codex can contact the shared MCP endpoints below. Claude Code can run commands from hooks, native settings, local MCP servers and installed plugins. Review the scripts and plugins separately from these settings.
         </p>
+        <p style={{ margin: 0 }}>In Auto mode, Claude Code and Codex can automatically review and approve requests for extra permissions, including Git writes and network access.</p>
         {config?.problem && <div className="banner banner-error" role="alert" style={{ fontSize: 12 }}>{config.problem}. This project cannot be trusted until that is fixed.</div>}
         {files === null ? (
           <span className="skeleton skeleton-line" style={{ width: 200 }} />

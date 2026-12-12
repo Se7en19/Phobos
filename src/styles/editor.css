@@ -12,7 +12,6 @@
 .editor-tab button + button { padding: 0 10px 0 4px; color: var(--text-muted); }
 .editor-tab button + button:hover { color: var(--text-primary); }
 .agent-panel { width: 340px; flex-shrink: 0; background: var(--surface); border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
-.statusbar { height: 24px; flex-shrink: 0; padding: 0 12px; background: var(--surface); border-top: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); }
 
 /* Propio de Phobos */
 .editor-host { display: flex; flex: 1; min-height: 0; }

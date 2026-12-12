@@ -73,7 +73,7 @@ function EmptyList({ title, hint }: { title: string; hint: string }) {
   );
 }
 
-function parse(text: string | undefined): unknown {
+export function parseSharedJson(text: string | undefined): unknown {
   try { return text ? JSON.parse(text) : undefined; } catch { return undefined; }
 }
 
@@ -256,7 +256,7 @@ export function SharedJsonSettings({ kind, project, exists, content, edit }: { k
   const { busy, error, run } = useAction();
   const [selected, setSelected] = useState(0);
   const copy = sharedJson[kind];
-  const data = parse(content);
+  const data = parseSharedJson(content);
   const invalid = exists && data === undefined;
 
   async function importClaude() {
