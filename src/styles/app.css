@@ -4,6 +4,28 @@ html, body, #root { height: 100%; }
 html, body { overflow: clip; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
+.chat-workspace, .chat-content { display: flex; flex: 1; min-width: 0; min-height: 0; }
+.chat-content { flex-direction: column; }
+:where(.resizable-panel) { position: relative; }
+.panel-resize-handle { position: absolute; z-index: 12; touch-action: none; }
+.panel-resize-handle:is([data-edge="left"], [data-edge="right"]) { inset-block: 0; width: 8px; cursor: col-resize; }
+.panel-resize-handle[data-edge="left"] { left: -3px; }
+.panel-resize-handle[data-edge="right"] { right: -3px; }
+.panel-resize-handle[data-edge="top"] { inset-inline: 0; top: -3px; height: 8px; cursor: row-resize; }
+.panel-resize-handle::after { content: ""; position: absolute; inset: 0 3px; }
+.panel-resize-handle[data-edge="top"]::after { inset: 3px 0; }
+.panel-resize-handle:is(:hover, :focus-visible, [data-resizing])::after { background: var(--accent); }
+.panel-resize-handle:focus-visible { outline: none; }
+.terminal-panel { height: 208px; flex-shrink: 0; border-top: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; }
+.chat-workspace > .terminal-panel { width: min(42%, 480px); height: auto; border-top: 0; border-left: 1px solid var(--border); }
+.panel-head { height: 36px; padding: 0 12px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0; }
+.terminal-panel .panel-head [role="tab"] { min-width: 0; }
+.terminal-panel .panel-head svg, .terminal-panel .panel-head > button { flex-shrink: 0; }
+.terminal-panel .panel-head [role="tab"] span { overflow: hidden; text-overflow: ellipsis; }
+.editor-terminal-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); font-size: 12px; }
+.terminal-screen { flex: 1; min-width: 0; min-height: 0; padding: 8px 12px; background: var(--bg); }
+.terminal-screen > .xterm { height: 100%; }
+
 .rail, .settings-topbar { display: none; }
 @media (max-width: 1180px) {
   .sidebar, .settings-nav { display: none; }
@@ -48,6 +70,7 @@ html, body { overflow: clip; }
 .rail.is-forced { display: flex; }
 /* Riel < 1180 px: "Expand sidebar" abre la barra completa encima del contenido. */
 .sidebar.is-overlay { display: flex; position: fixed; inset-block: 0; inset-inline-start: 0; z-index: 30; }
+[data-sidebar="right"] .sidebar.is-overlay { inset-inline: auto 0; }
 .sidebar-scrim { position: fixed; inset: 0; z-index: 29; background: rgba(11, 13, 17, 0.4); }
 .sidebar[hidden] { display: none; }
 

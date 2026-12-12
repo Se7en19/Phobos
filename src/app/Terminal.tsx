@@ -90,7 +90,7 @@ export default function TerminalPane({ project, close }: { project: string; clos
   }, [project]);
 
   return (
-    <section className="terminal-panel" aria-label="Integrated terminal">
+    <>
       <div className="panel-head">
         <div role="tablist" aria-label="Terminal sessions" style={{ display: "flex", alignItems: "center", gap: 4, minWidth: 0 }}>
           <button role="tab" aria-selected="true" type="button" className="btn" style={{ height: 26, padding: "0 10px", background: "var(--bg)", color: "var(--text-primary)", borderColor: "var(--border)" }}>
@@ -101,6 +101,6 @@ export default function TerminalPane({ project, close }: { project: string; clos
         <button className="btn btn-ghost btn-icon" style={{ width: 26, height: 26 }} type="button" aria-label="Close terminal" onClick={close}><Icon name="x" size={14} /></button>
       </div>
       <div className="terminal-screen" ref={host} />
-    </section>
+    </>
   );
 }

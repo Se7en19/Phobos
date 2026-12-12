@@ -8,6 +8,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Mark } from "../ui/Mark";
 import { toast } from "../ui/toast";
 import { Icon } from "../ui/Icon";
+import { ResizablePanel } from "../ui/ResizablePanel";
 import { CodeEditor } from "./CodeEditor";
 import "../styles/editor.css";
 
@@ -64,7 +65,7 @@ function FileChat({ chat, file, provider, ask, stop, close }: { chat: ChatState;
   const busy = !!chat.turnId;
   const send = () => { if (draft.trim() && !busy) { ask(file ? `About ${file}:\n${draft.trim()}` : draft.trim()); setDraft(""); } };
   return (
-    <aside aria-label="File agent assistant" className="agent-panel">
+    <ResizablePanel label="File agent assistant" className="agent-panel" edge="left" min={250} max={520}>
       <div className="panel-head">
         <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
           <span className="dot-6" style={{ background: providerColor(provider) }} />
@@ -96,7 +97,7 @@ function FileChat({ chat, file, provider, ask, stop, close }: { chat: ChatState;
             : <button type="submit" className="btn btn-primary btn-icon" aria-label="Send" style={{ borderRadius: 9999 }} disabled={!draft.trim()}><Icon name="arrow-up" size={14} /></button>}
         </div>
       </form>
-    </aside>
+    </ResizablePanel>
   );
 }
 
@@ -222,7 +223,7 @@ export default function Editor({ project, workspace, update, openProject, recent
           <button type="button" aria-label="Agents" aria-pressed={panels.agent} className={`activity-btn${panels.agent ? " is-active" : ""}`} onClick={() => setPanels((p) => ({ ...p, agent: !p.agent }))}><Icon name="bot" /></button>
         </aside>
         {panels.explorer && (
-          <aside className="explorer-panel" aria-label="File explorer">
+          <ResizablePanel label="File explorer" className="explorer-panel" edge="right" min={160} max={360}>
             <div className="panel-head">
               <span style={{ fontSize: 12, fontWeight: 500, color: "var(--text-secondary)" }}>Explorer</span>
               <div style={{ display: "flex", alignItems: "center", gap: 4, minWidth: 0 }}>
@@ -233,7 +234,7 @@ export default function Editor({ project, workspace, update, openProject, recent
             <div className="editor-tree scroll-area" aria-label="Project files">
               <Directory project={path} active={workspace.active} refresh={refresh} directory="" level={0} open={openDocument} />
             </div>
-          </aside>
+          </ResizablePanel>
         )}
         <main className="editor-main">
           <div className="editor-tabs">
@@ -258,7 +259,9 @@ export default function Editor({ project, workspace, update, openProject, recent
               if (typeof f !== "string" || !f.startsWith(`${path}/`)) { if (typeof f === "string") setError("Pick a file inside the project."); return; }
               void openDocument(f.slice(path.length + 1));
             })} />}
-          {terminal && <Suspense fallback={<div className="terminal-panel" role="status">Loading terminal…</div>}><Terminal project={path} close={() => setTerminal(false)} /></Suspense>}
+          {terminal && <ResizablePanel as="section" label="Integrated terminal" className="terminal-panel" edge="top" min={112} max={640} maxPercent={66}>
+            <Suspense fallback={<div role="status">Loading terminal…</div>}><Terminal project={path} close={() => setTerminal(false)} /></Suspense>
+          </ResizablePanel>}
         </main>
         {panels.agent && <FileChat chat={chat} file={workspace.active} provider={lastProvider} ask={ask} stop={stop} close={() => setPanels((p) => ({ ...p, agent: false }))} />}
       </div>

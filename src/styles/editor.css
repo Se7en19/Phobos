@@ -11,7 +11,6 @@
 .editor-tab button { height: 100%; display: inline-flex; align-items: center; gap: 8px; min-width: 0; padding: 0 6px 0 14px; border: 0; background: transparent; color: inherit; font: 12px var(--font-mono); cursor: pointer; }
 .editor-tab button + button { padding: 0 10px 0 4px; color: var(--text-muted); }
 .editor-tab button + button:hover { color: var(--text-primary); }
-.terminal-panel { height: 208px; flex-shrink: 0; border-top: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; }
 .agent-panel { width: 340px; flex-shrink: 0; background: var(--surface); border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
 .statusbar { height: 24px; flex-shrink: 0; padding: 0 12px; background: var(--surface); border-top: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); }
 
@@ -20,7 +19,6 @@
 .editor-host[hidden], .editor-code[hidden] { display: none; }
 .editor-workspace { display: flex; flex-direction: column; width: 100%; min-height: 0; min-width: 0; }
 .ide-body { flex: 1; min-height: 0; display: flex; overflow: hidden; }
-.panel-head { height: 36px; padding: 0 12px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0; }
 .editor-main { display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column; background: var(--bg); }
 .editor-tree { flex: 1; min-height: 0; overflow: auto; padding: 8px; }
 .editor-tree-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
@@ -37,9 +35,6 @@
 .editor-error { margin: 8px; }
 .editor-welcome { display: grid; place-content: center; justify-items: center; gap: 16px; flex: 1; min-height: 0; padding: 24px; text-align: center; }
 .editor-welcome h1 { margin: 0; font-size: 16px; font-weight: 500; color: var(--text-secondary); }
-.editor-terminal-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); font-size: 12px; }
-.terminal-screen { flex: 1; min-width: 0; min-height: 0; padding: 8px 12px; background: var(--bg); }
-.terminal-screen > .xterm { height: 100%; }
 .ide-body { position: relative; }
 /* Stitch 960: el panel del agente es un cajón sobre el editor */
 @media (max-width: 1180px) {

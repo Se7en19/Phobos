@@ -11,6 +11,7 @@ import { loadTasks, saveTasks, settleTasks, taskChatKey } from "./state/tasks";
 import { Splash } from "./app/Splash";
 import { Icon } from "./ui/Icon";
 import { Mark } from "./ui/Mark";
+import { ResizablePanel } from "./ui/ResizablePanel";
 import { Sidebar, type NavTarget } from "./app/Sidebar";
 import { Chat, NoProject } from "./app/Chat";
 import { TaskBoard } from "./app/TaskBoard";
@@ -24,6 +25,7 @@ import { Appearance } from "./app/Appearance";
 import { ProjectGraph, SharedJsonSettings, SharedRules, SharedSkills } from "./app/ProjectSettings";
 
 const Editor = lazy(() => import("./app/Editor"));
+const Terminal = lazy(() => import("./app/Terminal"));
 type Panels = import("./app/Editor").Panels;
 
 export default function App() {
@@ -35,6 +37,8 @@ export default function App() {
   const [editorOpened, setEditorOpened] = useState(() => loadPrefs().startMode === "editor");
   const [workspaces, setWorkspaces] = useState<Record<string, Workspace>>({});
   const [taskBoard, setTaskBoard] = useState(false);
+  const [chatTerminal, setChatTerminal] = useState(false);
+  const chatTerminalButton = useRef<HTMLButtonElement>(null);
   const [composing, setComposing] = useState(false);
   const [panels, setPanels] = useState<Panels>(() => ({ explorer: true, terminal: false, agent: window.innerWidth >= 1180 }));
   const [tasks, setTasks] = useState(loadTasks);
@@ -216,7 +220,7 @@ export default function App() {
     <div className="app-shell" style={nav === "settings" ? { display: "none" } : undefined}>
       {!showingEditor && <Sidebar active={taskBoard ? "board" : nav} go={go} user={prefs.profileName.trim() || user} project={project} recent={recent} openRecent={(p) => use(p.path)}
         chats={recentChats.map(([key, item]) => ({ key, title: chatTitle(item), running: !!item.turnId }))} activeChat={chatKey} newChat={newChat} openChat={openChat} deleteChat={deleteChat}
-        collapsed={collapsed} setCollapsed={setCollapsed} overlay={overlay} setOverlay={setOverlay} />}
+        collapsed={collapsed} setCollapsed={setCollapsed} overlay={overlay} setOverlay={setOverlay} side={prefs.sidebar} />}
       <div className="main-col">
         <header className="topbar">
           {taskBoard && project ? (
@@ -242,7 +246,7 @@ export default function App() {
               </button>
             ))}
           </div>
-          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
             {showingEditor && project && (
               <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
                 {([["explorer", "Toggle explorer", "panel-left"], ["terminal", "Toggle terminal", "terminal"], ["agent", "Toggle agent panel", "bot"]] as const).map(([key, label, icon]) => (
@@ -253,7 +257,11 @@ export default function App() {
               </div>
             )}
             {nav === "chat" && !showingEditor && !taskBoard && project && (
-              <button type="button" className="btn btn-secondary" onClick={() => go("board")}>Task board</button>
+              <>
+                <button ref={chatTerminalButton} type="button" className="btn btn-secondary btn-icon" aria-label="Terminal" aria-pressed={chatTerminal} title="Terminal"
+                  onClick={() => setChatTerminal((open) => !open)}><Icon name="terminal" /></button>
+                <button type="button" className="btn btn-secondary" onClick={() => go("board")}>Task board</button>
+              </>
             )}
             {taskBoard && project && (
               <button type="button" className="btn btn-primary" onClick={() => setComposing(true)}><Icon name="plus" /><span>New task</span></button>
@@ -276,12 +284,21 @@ export default function App() {
             stop={(task) => agents.stop(taskChatKey(task.id))}
             complete={(task) => setTasks((current) => current.map((item) => item.id === task.id && item.status === "review" ? { ...item, status: "done" } : item))} />
           : nav === "settings" || showingEditor ? null
-          : <Chat key={chatKey} project={project} recent={recent} user={user} branch={branch} refreshBranch={() => project && gitBranch(project.path).then(setBranch)} providers={providers} open={pickFolder} openSettings={(page) => { setSettingsPage(page); setNav("settings"); }}
-            agent={{ chat, trust, hasSharedConfig, skills: skills.filter((skill) => skill.ready).map((skill) => skill.name),
-              onTrust,
-              send: (request, autoEdit) => project && agents.send(project.path, request, autoEdit, storedFp, false, undefined, chatKey),
-              stop: () => project && agents.stop(chatKey),
-              retry: (autoEdit) => project && agents.retry(project.path, autoEdit, storedFp, chatKey) }} openRecent={(p) => use(p.path)} />}
+          : <div className="chat-workspace">
+            <div className="chat-content">
+              <Chat key={chatKey} project={project} recent={recent} user={user} branch={branch} refreshBranch={() => project && gitBranch(project.path).then(setBranch)} providers={providers} open={pickFolder} openSettings={(page) => { setSettingsPage(page); setNav("settings"); }}
+                agent={{ chat, trust, hasSharedConfig, skills: skills.filter((skill) => skill.ready).map((skill) => skill.name),
+                  onTrust,
+                  send: (request, autoEdit) => project && agents.send(project.path, request, autoEdit, storedFp, false, undefined, chatKey),
+                  stop: () => project && agents.stop(chatKey),
+                  retry: (autoEdit) => project && agents.retry(project.path, autoEdit, storedFp, chatKey) }} openRecent={(p) => use(p.path)} />
+            </div>
+            {chatTerminal && projectPath && <ResizablePanel as="section" label="Integrated terminal" className="terminal-panel" edge="left" min={240} max={760} maxPercent={60}>
+              <Suspense fallback={<div role="status">Loading terminal…</div>}>
+                <Terminal key={projectPath} project={projectPath} close={() => { setChatTerminal(false); chatTerminalButton.current?.focus(); }} />
+              </Suspense>
+            </ResizablePanel>}
+          </div>}
         {editorOpened && <div className="editor-host" hidden={!showingEditor}>
           <Suspense fallback={<div className="editor-welcome" role="status">Loading editor…</div>}>
             <Editor key={projectPath} project={project} workspace={workspace} update={updateWorkspace} openProject={pickFolder} recent={recent} user={user} openRecent={(p) => use(p.path)} goChat={() => setMode("chat")}

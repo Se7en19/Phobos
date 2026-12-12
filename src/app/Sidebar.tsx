@@ -4,6 +4,7 @@ import type { IconName } from "../ui/icons";
 import { Mark } from "../ui/Mark";
 import type { Project } from "../state/projects";
 import { Menu } from "../ui/Menu";
+import { ResizablePanel } from "../ui/ResizablePanel";
 
 export type NavTarget = "chat" | "agents" | "workspaces" | "integrations" | "board" | "settings";
 
@@ -23,6 +24,7 @@ type Props = {
   setCollapsed: (v: boolean) => void;
   overlay: boolean;
   setOverlay: (v: boolean) => void;
+  side: "left" | "right";
 };
 
 const NAV: [NavTarget, string, IconName][] = [
@@ -58,7 +60,8 @@ export function Sidebar(p: Props) {
   const go = (t: NavTarget) => { p.setOverlay(false); p.go(t); };
   return (
     <>
-      <aside className={`sidebar${p.overlay ? " is-overlay" : ""}`} hidden={p.collapsed && !p.overlay}>
+      <ResizablePanel label="Sidebar" className={`sidebar${p.overlay ? " is-overlay" : ""}`} edge={p.side === "right" ? "left" : "right"}
+        min={208} max={440} hidden={p.collapsed && !p.overlay}>
         <div style={{ display: "flex", flexDirection: "column", minHeight: 0, flex: 1 }}>
           <div style={{ height: 48, padding: "0 12px", borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
             <button type="button" className="btn btn-ghost" style={{ padding: "0 8px" }} onClick={() => go("chat")}>
@@ -118,7 +121,7 @@ export function Sidebar(p: Props) {
             <Icon name="settings" />
           </button>
         </div>
-      </aside>
+      </ResizablePanel>
 
       <aside className={`rail${p.collapsed ? " is-forced" : ""}`} aria-label="Primary rail">
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6 }}>
