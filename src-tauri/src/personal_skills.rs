@@ -159,7 +159,7 @@ pub async fn list_personal_skills(app: AppHandle) -> Result<Vec<(String, bool)>,
     .map_err(|e| e.to_string())?
 }
 
-pub fn apply(app: &AppHandle, prompt: String, name: &str) -> Result<String, String> {
+pub fn apply(app: &AppHandle, prompt: String, name: &str, query: &str) -> Result<String, String> {
     crate::editor::skill_path(name)?;
     let root = directory(app)?;
     if !enabled(&root, name)? {
@@ -167,6 +167,7 @@ pub fn apply(app: &AppHandle, prompt: String, name: &str) -> Result<String, Stri
     }
     let relative = Path::new(name).join("SKILL.md");
     let text = instructions(&root, &relative)?;
+    let text = crate::context::select(&text, query);
     let path = root.join(name);
     Ok(format!("Use the selected personal skill {name} from {}. Resolve its supporting files relative to this path:\n{text}\n\nUser request:\n{prompt}", path.display()))
 }

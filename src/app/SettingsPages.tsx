@@ -8,10 +8,11 @@ import {
   appInfo, graphStatus, isReady, listFiles, openAppFolder, providerColor, providerNames, refreshGraph, terminalShells,
   type AppInfo, type GraphStatus, type ProviderId, type ProviderStatus,
 } from "../ipc";
-import { COMMANDS, EFFORTS, resetPrefs, updatePrefs, usePrefs, type Effort, type ModelPref, type Prefs } from "../state/prefs";
+import { effortsFor, useModelCatalog } from "./ModelPicker";
+import { COMMANDS, resetPrefs, updatePrefs, usePrefs, type Effort, type ModelPref, type Prefs } from "../state/prefs";
 import { caps, comboFrom, comboOf, type CommandId } from "../state/keys";
 import { clearLog, log, useLog, type Level } from "../state/log";
-import { clearUsage, lastWeek, useUsage } from "../state/usage";
+import { clearUsage, lastWeek, usageByModel, useUsage } from "../state/usage";
 import { clock, localeTag, weekday } from "../state/format";
 import { tildePath } from "../state/projects";
 import { toast } from "../ui/toast";
@@ -177,13 +178,19 @@ export function Language() {
 export function Models({ providers }: PageProps) {
   const saved = usePrefs();
   const [chat, setChat] = useState(saved.defaultChat);
+  const catalog = useModelCatalog();
   const [models, setModels] = useState<Record<string, ModelPref>>(saved.models);
   const [done, setDone] = useState(false);
   const dirty = chat !== saved.defaultChat || JSON.stringify(models) !== JSON.stringify(saved.models);
-  const get = (id: ProviderId): ModelPref => models[id] ?? { model: "", effort: id === "codex" ? "high" : "medium" };
+  const get = (id: ProviderId): ModelPref => models[id] ?? { model: "" };
   const set = (id: ProviderId, patch: Partial<ModelPref>) => { setDone(false); setModels({ ...models, [id]: { ...get(id), ...patch } }); };
   const ready = IDS.filter((id) => providers?.some((p) => p.id === id && isReady(p)));
-  const label = (id: ProviderId) => `${providerNames[id]} / ${get(id).model || t("CLI default")}${EFFORTS[id].length ? ` (${t(get(id).effort)})` : ""}`;
+  const levels = (id: ProviderId) => effortsFor(id, get(id).model, catalog);
+  const selected = (id: ProviderId) => levels(id).find((level) => level === get(id).effort);
+  const label = (id: ProviderId) => {
+    const effort = selected(id);
+    return `${providerNames[id]} / ${get(id).model || t("CLI default")}${effort ? ` (${t(effort)})` : ""}`;
+  };
   return (
     <Section title={t("Models & defaults")} description={t("Set the default provider for new chats, plus each provider's model and reasoning effort.")}>
       <label className="field" style={{ maxWidth: 360 }}><span style={{ color: "var(--text-primary)" }}>{t("Default for new chats")}</span>
@@ -199,18 +206,19 @@ export function Models({ providers }: PageProps) {
               const info = providers?.find((p) => p.id === id);
               const on = !!info && isReady(info);
               const m = get(id);
-              const heavy = on && EFFORTS[id].length > 0 && (m.effort === "high" || m.effort === "xhigh" || m.effort === "max");
+              const heavy = on && ["high", "xhigh", "max", "ultra", "persistent"].includes(selected(id) ?? "");
               return (
                 <tr key={id}>
                   <td><span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontWeight: 500 }}><span className="dot-6" style={{ background: providerColor(id) }} />{providerNames[id]}</span></td>
                   <td>
                     <input className="input font-mono" style={{ height: 28, fontSize: 12, width: "100%", minWidth: 120 }} aria-label={t("{0} model", providerNames[id])} placeholder={t("CLI default")} maxLength={120}
-                      value={m.model} disabled={!on} onChange={(e) => set(id, { model: e.target.value.replace(/[^\w.:/@+-]/g, "") })} />
+                      value={m.model} disabled={!on} onChange={(e) => set(id, { model: e.target.value.replace(/[^\w.:/@+-]/g, ""), effort: undefined })} />
                   </td>
                   <td>
-                    <select className="select font-mono" style={{ height: 28, fontSize: 12 }} aria-label={t("{0} reasoning effort", providerNames[id])} disabled={!on || !EFFORTS[id].length}
-                      value={EFFORTS[id].length ? m.effort : ""} onChange={(e) => set(id, { effort: e.target.value as Effort })}>
-                      {EFFORTS[id].length ? EFFORTS[id].map((e) => <option key={e} value={e}>{t(e)}</option>) : <option value="">{t("Default")}</option>}
+                    <select className="select font-mono" style={{ height: 28, fontSize: 12 }} aria-label={t("{0} reasoning effort", providerNames[id])} disabled={!on || !levels(id).length}
+                      value={selected(id) ?? ""} onChange={(e) => set(id, { effort: (e.target.value || undefined) as Effort | undefined })}>
+                      <option value="">{t("CLI default")}</option>
+                      {levels(id).map((e) => <option key={e} value={e}>{t(e)}</option>)}
                     </select>
                   </td>
                   <td>{heavy ? <span className="badge">{t("Uses more of your plan")}</span> : <span style={muted}>{on ? t("Standard") : providers ? t("Not connected") : t("Checking…")}</span>}</td>
@@ -241,12 +249,9 @@ export function Usage() {
   const peak = niceMax(Math.max(0, ...week.map((d) => Object.values(d.counts).reduce((a, b) => a + (b ?? 0), 0))));
   const since = week[0].day;
   const recent = turns.filter((t) => t.ts >= since);
-  const rows = IDS.map((id) => {
-    const mine = recent.filter((t) => t.provider === id);
-    return { id, count: mine.length, failed: mine.filter((t) => !t.ok).length, ms: mine.reduce((a, t) => a + (t.durationMs ?? 0), 0), cost: mine.reduce((a, t) => a + (t.costUsd ?? 0), 0) };
-  }).filter((r) => r.count > 0).sort((a, b) => b.count - a.count);
+  const rows = usageByModel(recent);
   return (
-    <Section title={t("Usage & limits")} description={t("Turns Phobos ran in the last 7 days, by provider.")}
+    <Section title={t("Usage & limits")} description={t("Last 7 days by provider and selected model.")}
       actions={turns.length > 0 && <button type="button" className="btn btn-secondary" onClick={clearUsage}>{t("Clear history")}</button>}>
       <section className="card" style={{ padding: 20, display: "flex", flexDirection: "column", gap: 16 }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
@@ -278,21 +283,22 @@ export function Usage() {
       </section>
       <section className="card" style={{ overflow: "hidden" }}>
         {rows.length === 0 ? <p style={{ margin: 0, padding: 16, ...secondary }}>{t("No turns yet. Send a message or run a board task and it shows up here.")}</p> : rows.map((r) => (
-          <div key={r.id} style={{ padding: "14px 16px", borderBottom: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 8 }}>
+          <div key={r.id + ":" + (r.model ?? "")} style={{ padding: "14px 16px", borderBottom: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 8 }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-              <span className="provider-chip"><span className="dot-6" style={{ background: providerColor(r.id) }} /><span>{providerNames[r.id]}</span></span>
-              <div className="tabular-nums" style={{ display: "flex", gap: 14, fontSize: 12 }}>
+              <span className="provider-chip"><span className="dot-6" style={{ background: providerColor(r.id) }} /><span>{providerNames[r.id]}</span>{r.model && <bdi style={{ overflowWrap: "anywhere", whiteSpace: "normal" }}>{r.model}</bdi>}</span>
+              <div className="tabular-nums" style={{ display: "flex", flexWrap: "wrap", gap: 14, fontSize: 12 }}>
                 <span style={{ color: "var(--text-secondary)" }}>{r.count === 1 ? t("1 turn") : t("{0} turns", r.count)} ({(r.count / total).toLocaleString(localeTag(), { style: "percent" })})</span>
                 {r.failed > 0 && <span style={{ color: "var(--on-error-subtle)" }}>{t("Failed: {0}", r.failed)}</span>}
                 {r.ms > 0 && <span className="font-mono" style={{ color: "var(--text-muted)" }}>{t("{0} s total", Math.round(r.ms / 1000))}</span>}
-                {r.cost > 0 && <span className="font-mono" style={{ color: "var(--text-muted)" }}>{r.cost.toLocaleString(localeTag(), { style: "currency", currency: "USD", currencyDisplay: "code" })}</span>}
+                {r.reported > 0 && <span>{t("{0} tokens · {1}/{2} turns reported", r.tokens, r.reported, r.count)}</span>}
+                {r.cost !== undefined && <span className="font-mono" style={{ color: "var(--text-muted)" }}>{r.cost.toLocaleString(localeTag(), { style: "currency", currency: "USD", currencyDisplay: "code", maximumFractionDigits: 5 })}</span>}
               </div>
             </div>
             <div className="bar-track"><div style={{ height: "100%", width: `${(r.count / total) * 100}%`, background: `var(--provider-${r.id}-bar)` }} /></div>
           </div>
         ))}
       </section>
-      <p style={{ margin: 0, ...secondary }}>{t("Plan quotas and reset windows are managed by each provider, so Phobos only counts its own turns.")}</p>
+      <p style={{ margin: 0, ...secondary }}>{t("Tokens and costs include only what providers report. A finished turn does not guarantee a correct answer.")}</p>
     </Section>
   );
 }

@@ -10,6 +10,8 @@ pub const LIMIT: usize = 8 * 1024;
 #[serde(deny_unknown_fields)]
 struct Settings {
     claude: Vec<String>,
+    #[serde(default)]
+    when: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 fn plugin_id(id: &str) -> Option<(&str, &str)> {
@@ -27,7 +29,11 @@ fn plugin_id(id: &str) -> Option<(&str, &str)> {
 }
 
 pub fn parse(text: &str) -> Result<Vec<String>, String> {
-    let settings: Settings = serde_json::from_str(text).map_err(|e| {
+    parse_for(text, None)
+}
+
+pub fn parse_for(text: &str, query: Option<&str>) -> Result<Vec<String>, String> {
+    let mut settings: Settings = serde_json::from_str(text).map_err(|e| {
         format!(
             "Use a JSON object with a claude array (line {}, column {})",
             e.line(),
@@ -41,6 +47,20 @@ pub fn parse(text: &str) -> Result<Vec<String>, String> {
         .any(|id| plugin_id(id).is_none() || !seen.insert(id))
     {
         return Err("Use unique plugin IDs in name@marketplace format".into());
+    }
+    for (id, tags) in &settings.when {
+        if !settings.claude.contains(id) {
+            return Err("Only listed Claude plugins can have a when filter".into());
+        }
+        crate::context::validate_when(tags)?;
+    }
+    if let Some(query) = query {
+        settings.claude.retain(|id| {
+            settings
+                .when
+                .get(id)
+                .is_none_or(|tags| crate::context::active(tags, query))
+        });
     }
     Ok(settings.claude)
 }
@@ -124,6 +144,19 @@ pub fn enabled_settings(ids: Vec<String>, installed: &BTreeSet<String>) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_filter_listed_plugins_on_launch() {
+        let text =
+            r#"{"claude":["base@team","docs@team"],"when":{"docs@team":["mode:plan","manual"]}}"#;
+        assert_eq!(parse(text).unwrap().len(), 2);
+        assert_eq!(
+            parse_for(text, Some("claude\nedit\nfix")).unwrap(),
+            ["base@team"]
+        );
+        assert_eq!(parse_for(text, Some("claude\nplan\nfix")).unwrap().len(), 2);
+        assert!(parse(r#"{"claude":[],"when":{"missing@team":["docs"]}}"#).is_err());
+    }
 
     #[test]
     fn selects_only_installed_user_plugins_and_imports_only_enabled_ids() {

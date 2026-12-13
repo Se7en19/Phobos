@@ -30,14 +30,14 @@ export const gitCheckout = (path: string, branch: string) => invoke<void>("git_c
 export const gitCommitPush = (path: string, message: string | null, push: boolean) => invoke<string>("git_commit_push", { path, message, push, language: locale() }).then(gitResult);
 export const localUser = () => invoke<string>("local_user");
 
-export type ModelOption = { provider: ProviderId; vendor: string; id: string; label: string };
+export type ModelOption = { provider: ProviderId; vendor: string; id: string; label: string; efforts?: import("./state/prefs").Effort[] };
 export const listModels = () => invoke<ModelOption[]>("list_models");
 export const providerUsage = (provider: ProviderId) => invoke<unknown>("provider_usage", { provider });
 
 export const providerColor = (id: ProviderId) => `var(--provider-${id})`;
 export const isReady = (p: ProviderStatus) => !!p.binary && p.chat_supported && p.signed_in !== false;
 
-export const startTurn = (a: { turnId: string; projectPath: string; provider: ProviderId; prompt: string; sessionId?: string; model?: string; effort?: string; access: AgentAccess; trustedFingerprint?: string; skill?: string; personalRules?: string; personalMcp?: string; graphAfterTurn: boolean; boardTask?: boolean; images?: string[] }) =>
+export const startTurn = (a: { turnId: string; projectPath: string; provider: ProviderId; prompt: string; history?: string; sessionId?: string; model?: string; effort?: string; access: AgentAccess; trustedFingerprint?: string; skill?: string; personalRules?: string; personalMcp?: string; graphAfterTurn: boolean; boardTask?: boolean; images?: string[] }) =>
   invoke<void>("start_turn", a);
 /** Guarda la imagen pegada en la caché de la app y devuelve su ruta. */
 export const readImage = (path: string) => invoke<ArrayBuffer>("read_image", { path });
@@ -65,7 +65,7 @@ export const importPersonalSkill = (file: string) => invoke<void>("import_person
 export const sharedMcpPath = ".phobos/mcp.json";
 export const openMcp = (project: string) => invoke<DiskDocument>("editor_open_mcp", { project });
 export const readClaudeMcp = (project: string, file: string) => invoke<string>("editor_read_claude_mcp", { project, file });
-export const personalDefaults = () => invoke<{ personalRules: string; personalMcp: string } | null>("personal_defaults");
+export const personalDefaults = () => invoke<{ personalRules: string; personalMcp: string; previousRules?: string | null; previousMcp?: string | null } | null>("personal_defaults");
 export const validatePersonalMcp = (text: string) => invoke<void>("validate_personal_mcp", { text });
 export const sharedHooksPath = ".phobos/hooks.json";
 export const openHooks = (project: string) => invoke<DiskDocument>("editor_open_hooks", { project });

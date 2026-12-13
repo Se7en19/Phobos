@@ -7,7 +7,7 @@ export type AgentEvent =
   | { kind: "text"; text: string }
   | { kind: "thought"; text: string }
   | { kind: "tool"; name: string; summary: string }
-  | { kind: "done"; ok: boolean; error: string | null; cost_usd: number | null; duration_ms: number | null };
+  | { kind: "done"; tokens?: number; ok: boolean; error: string | null; cost_usd: number | null; duration_ms: number | null };
 
 export type Tool = { name: string; summary: string; thought?: boolean };
 export type Msg =
@@ -108,19 +108,43 @@ export function applyEvent(s: ChatState, ev: AgentEvent): ChatState {
   };
 }
 
+function excerpt(text: string, limit: number) {
+  if (text.length <= limit) return text;
+  const half = Math.floor((limit - 3) / 2);
+  const head = text.slice(0, half).replace(/[\uD800-\uDBFF]$/, "");
+  const tail = text.slice(-half).replace(/^[\uDC00-\uDFFF]/, "");
+  return head + " … " + tail;
+}
+
+// Preserve the opening request and newest messages without expanding old paste markers.
+function handoff(messages: Msg[]) {
+  const first = messages.find((m) => m.role === "user" && m.text);
+  const opening = first ? "User: " + excerpt(messages.length > 12 ? first.text : fullText(first), 4000) : "";
+  const recent: string[] = [];
+  let remaining = 16000 - opening.length - 8;
+  let omitted = messages.length > 12;
+  for (const m of messages.slice(first ? -11 : -12).reverse()) {
+    if (m === first || !m.text) continue;
+    const label = m.role === "user" ? "User" : m.local === "git" ? "Phobos Git" : providerNames[m.provider];
+    const room = remaining - label.length - 4;
+    if (room < 80) { omitted = true; break; }
+    const line = label + ": " + excerpt(fullText(m), Math.min(room, 4000));
+    remaining -= line.length + 2;
+    recent.unshift(line);
+  }
+  return [opening, omitted ? "…" : "", ...recent].filter(Boolean).join("\n\n");
+}
+
 export function turnInput(chat: ChatState, request: TurnRequest, retry: boolean) {
   const { provider, prompt, planPath } = request;
   const sessionId = chat.lastTurn?.provider === provider ? chat.sessionId : undefined;
   const messages = retry ? chat.messages.slice(0, -2) : chat.messages;
   if (sessionId || messages.length === 0) return { prompt, sessionId };
 
-  // shortcut: recent transcript capped at 16,000 characters, use a summary when longer handoffs need it.
-  const context = messages.slice(-12)
-    .filter((m) => m.text)
-    .map((m) => `${m.role === "user" ? "User" : m.local === "git" ? "Phobos Git" : providerNames[m.provider]}: ${fullText(m).slice(-4000)}`)
-    .join("\n\n").slice(-16000);
-  const plan = planPath ? `\nProject plan: ${planPath}\n` : "";
-  return { prompt: `Recent conversation for context:\n${context}\n${plan}\nCurrent request:\n${prompt}`, sessionId };
+  const transcript = handoff(messages);
+  const history = [transcript && `Recent conversation for context:\n${transcript}`, planPath && `Project plan: ${planPath}`]
+    .filter(Boolean).join("\n\n");
+  return { prompt, sessionId, history };
 }
 
 const HISTORY = "phobos.chats";

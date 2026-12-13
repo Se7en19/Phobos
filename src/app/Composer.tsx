@@ -2,7 +2,7 @@ import { t } from "@/state/i18n";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Icon } from "../ui/Icon";
-import { modelEffort } from "./ModelPicker";
+import { modelEffort, useModelCatalog } from "./ModelPicker";
 import { updatePrefs, usePrefs } from "../state/prefs";
 import { TrustDialog } from "./TrustDialog";
 import { nextMode } from "./AgentMenus";
@@ -60,7 +60,8 @@ export function Composer({ project, recent, user, providers, agent, access, setA
   const ready = !!info && isReady(info);
   const auto = automatic ?? (last?.provider === provider && last.modelBeforeAuto !== undefined);
   const model = models[provider] ?? (last?.provider === provider ? last.modelBeforeAuto ?? last.model : undefined) ?? prefs.models[provider]?.model ?? "";
-  const effort = modelEffort(prefs, provider, model);
+  const catalog = useModelCatalog();
+  const effort = modelEffort(prefs, provider, model, catalog);
   const claude = provider === "claude";
   const trusted = agent.trust === "yes";
   const handoff = !!last && last.provider !== provider;
@@ -214,7 +215,7 @@ export function Composer({ project, recent, user, providers, agent, access, setA
           onStop={streaming ? agent.stop : undefined} publishing={publishing}
           onDictate={(value) => { setText((draft) => draft ? `${draft} ${value}` : value); area.current?.focus(); }}
           mode={{ provider, access: access[provider], trusted, busy: streaming, review: () => setAskTrust(true), change: (value) => setAccess(provider, value) }}
-          model={{ provider, model, auto, setAuto: setAutomatic, prefs, updatePrefs, ready: readyId, disabled: streaming,
+          model={{ provider, model, catalog, auto, setAuto: setAutomatic, prefs, updatePrefs, ready: readyId, disabled: streaming,
             pick: (p, m) => { setSelected(p); setAutomatic(false); setModels((c) => ({ ...c, [p]: m })); } }}
           input={{
             id: "composer", ref: area, value: text, "aria-autocomplete": "list",

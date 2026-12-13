@@ -1,4 +1,8 @@
 export default {
+  "Ultra": ["Ultra", "超高", "अत्यधिक", "فائق"],
+  "Persistent": ["Persistente", "持续", "निरंतर", "مستمر"],
+  "ultra": ["Ultra", "超高", "अत्यधिक", "فائق"],
+  "persistent": ["Persistente", "持续", "निरंतर", "مستمر"],
   "Open a local repository to assign tasks and run coding agents.": ["Abre un repositorio local para asignar tareas y ejecutar agentes de programación.", "打开本地仓库即可分配任务并运行编程智能体。", "टास्क सौंपने और कोडिंग एजेंट चलाने के लिए स्थानीय रिपॉज़िटरी खोलें।", "افتح مستودعًا محليًا لإسناد المهام وتشغيل وكلاء البرمجة."],
   "Recent projects": ["Proyectos recientes", "最近的项目", "हाल के प्रोजेक्ट", "المشاريع الأخيرة"],
   "Turn failed": ["Falló el turno", "本轮失败", "यह चरण विफल रहा", "فشلت الجولة"],

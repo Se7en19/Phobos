@@ -2,8 +2,8 @@ import { resolveLocale, setLanguage } from "./i18n";
 import { useSyncExternalStore } from "react";
 // Preferencias de apariencia, guardadas en localStorage.
 export type ThemePref = "system" | "light" | "dark";
-export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
-export type ModelPref = { model: string; effort: Effort };
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max" | "ultra" | "persistent";
+export type ModelPref = { model: string; effort?: Effort };
 export const EFFORTS: Record<"claude" | "codex" | "opencode" | "command", Effort[]> = {
   claude: ["low", "medium", "high", "xhigh", "max"], codex: ["low", "medium", "high", "xhigh"], opencode: [], command: [],
 };
@@ -41,6 +41,12 @@ const systemDark = () => matchMedia("(prefers-color-scheme: dark)");
 
 export function resolveTheme(pref: ThemePref, isSystemDark: boolean): "light" | "dark" {
   return pref === "system" ? (isSystemDark ? "dark" : "light") : pref;
+}
+
+// Only migrate an unchanged copy. An empty preference is an explicit opt-out.
+export function importedPreference(current: string | undefined, next: string, previous: string | null | undefined, firstImport: boolean) {
+  if (current === undefined && firstImport) return next;
+  return current && current === previous ? next : current;
 }
 
 export function loadPrefs(): Prefs {

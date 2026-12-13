@@ -140,10 +140,12 @@ pub struct ModelOption {
     pub vendor: String,
     pub id: String,
     pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub efforts: Option<Vec<String>>,
 }
 
 fn option(provider: ProviderId, vendor: &str, id: &str, label: &str) -> ModelOption {
-    ModelOption { provider, vendor: vendor.into(), id: id.into(), label: label.into() }
+    ModelOption { provider, vendor: vendor.into(), id: id.into(), label: label.into(), efforts: None }
 }
 
 /// `opencode models` imprime `proveedor/modelo` por línea.
@@ -162,8 +164,30 @@ pub fn parse_codex_models(json: &str) -> Vec<ModelOption> {
     v["models"].as_array().into_iter().flatten().filter(|m| m["visibility"] == "list").filter_map(|m| {
         let slug = m["slug"].as_str()?;
         let label = m["display_name"].as_str().unwrap_or(slug);
-        Some(option(ProviderId::Codex, "openai", slug, label))
+        let mut model = option(ProviderId::Codex, "openai", slug, label);
+        model.efforts = m["supported_reasoning_levels"].as_array().map(|levels| {
+            ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"].into_iter()
+                .filter(|level| levels.iter().any(|v| v["effort"].as_str() == Some(*level)))
+                .map(str::to_owned).collect()
+        });
+        Some(model)
     }).collect()
+}
+
+fn codex_models() -> Vec<ModelOption> {
+    std::env::var_os("HOME")
+        .and_then(|home| std::fs::read_to_string(PathBuf::from(home).join(".codex/models_cache.json")).ok())
+        .map(|json| parse_codex_models(&json)).unwrap_or_default()
+}
+
+pub fn codex_effort<'a>(model: Option<&str>, level: Option<&'a str>) -> Option<&'a str> {
+    let level = level?;
+    if let Some(id) = model {
+        if let Some(levels) = codex_models().into_iter().find(|m| m.id == id).and_then(|m| m.efforts) {
+            return levels.iter().any(|s| s == level).then_some(level);
+        }
+    }
+    matches!(level, "low" | "medium" | "high" | "xhigh").then_some(level)
 }
 
 #[tauri::command]
@@ -175,11 +199,7 @@ pub async fn list_models() -> Vec<ModelOption> {
             option(ProviderId::Claude, "anthropic", "claude-sonnet-5-5", "Sonnet 5.5"),
             option(ProviderId::Claude, "anthropic", "claude-haiku-5-5", "Haiku 5.5"),
         ];
-        if let Some(home) = std::env::var_os("HOME") {
-            if let Ok(json) = std::fs::read_to_string(PathBuf::from(home).join(".codex/models_cache.json")) {
-                all.extend(parse_codex_models(&json));
-            }
-        }
+        all.extend(codex_models());
         if let Some(bin) = ProviderId::Opencode.binary() {
             let (tx, rx) = mpsc::channel();
             std::thread::spawn(move || { let _ = tx.send(Command::new(bin).arg("models").stdin(Stdio::null()).output()); });
@@ -289,6 +309,14 @@ mod tests {
         assert_eq!((o[1].vendor.as_str(), o[1].id.as_str(), o[1].label.as_str()), ("anthropic", "anthropic/claude-haiku-5-5", "claude-haiku-5-5"));
         let c = parse_codex_models(r#"{"models":[{"slug":"gpt-6-sol","display_name":"GPT-6 Sol","visibility":"list"},{"slug":"x","visibility":"hide"}]}"#);
         assert_eq!(c, vec![option(ProviderId::Codex, "openai", "gpt-6-sol", "GPT-6 Sol")]);
+        let models = parse_codex_models(r#"{"models":[
+            {"slug":"a","visibility":"list","supported_reasoning_levels":[{"effort":"ultra"},{"effort":"low"},{"effort":"--flag"},{"effort":"low"}]},
+            {"slug":"b","visibility":"list","supported_reasoning_levels":[]}
+        ]}"#);
+        assert_eq!(models[0].efforts.as_ref().unwrap(), &["low", "ultra"]);
+        assert_eq!(models[1].efforts, Some(vec![]));
+        assert_eq!(codex_effort(None, Some("ultra")), None);
+        assert_eq!(codex_effort(None, Some("high")), Some("high"));
         assert!(parse_codex_models("nope").is_empty());
     }
 

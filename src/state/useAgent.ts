@@ -18,7 +18,7 @@ export function useAgent() {
   const [chats, setChats] = useState<Record<string, ChatState>>(loadChats);
   const [doctor, setDoctor] = useState(false);
   const [usageProvider, setUsageProvider] = useState<ProviderId>();
-  const turns = useRef(new Map<string, { key: string; path: string; stopped: boolean; provider: ProviderId; git?: boolean }>());
+  const turns = useRef(new Map<string, { key: string; path: string; stopped: boolean; provider: ProviderId; model?: string; git?: boolean }>());
   const listener = useRef<Promise<UnlistenFn> | null>(null);
   const chatsRef = useRef(chats);
   const storageFailed = useRef(false);
@@ -46,7 +46,7 @@ export function useAgent() {
       if (payload.kind === "done") {
         turns.current.delete(payload.turn_id);
         const done = event as Extract<AgentEvent, { kind: "done" }>;
-        recordTurn({ ts: Date.now(), provider: turn.provider, ok: done.ok, costUsd: done.cost_usd ?? undefined, durationMs: done.duration_ms ?? undefined });
+        recordTurn({ ts: Date.now(), provider: turn.provider, model: turn.model, tokens: done.tokens, ok: done.ok, costUsd: done.cost_usd ?? undefined, durationMs: done.duration_ms ?? undefined });
         log(done.ok ? "info" : "error", `${providerNames[turn.provider]}: turn ${done.ok ? "finished" : `failed: ${done.error ?? "unknown error"}`}`);
       } else if (payload.kind === "tool") debug(`${providerNames[turn.provider]} tool ${payload.name}: ${payload.summary}`);
       setChats((c) => c[key]?.turnId === payload.turn_id ? { ...c, [key]: applyEvent(c[key], event) } : c);
@@ -92,9 +92,9 @@ export function useAgent() {
       } finally { turns.current.delete(turnId); }
       return;
     }
-    const { prompt, sessionId } = turnInput(chat, request, retry);
+    const { prompt, history, sessionId } = turnInput(chat, request, retry);
     const turnId = crypto.randomUUID();
-    const turn = { key, path, stopped: false, provider: request.provider };
+    const turn = { key, path, stopped: false, provider: request.provider, model: request.model };
     log("info", `${providerNames[request.provider]}: turn started${taskId ? " (board task)" : ""}${request.model ? ` with ${request.model}` : ""}`);
     turns.current.set(turnId, turn);
     setChats((c) => ({ ...c, [key]: { ...startTurn(taskId ? emptyChat : c[key] ?? emptyChat, request, turnId, undefined, followUpId), projectPath: path, updatedAt: Date.now() } }));
@@ -103,7 +103,7 @@ export function useAgent() {
       await listener.current;
       if (turn.stopped) throw new Error(t("Turn stopped"));
       const prefs = loadPrefs();
-      await ipcStart({ turnId, projectPath: path, provider: request.provider, model: request.model, effort: request.effort, prompt, sessionId, access, trustedFingerprint, skill: request.skill, personalRules: prefs.personalRules, personalMcp: prefs.personalMcp, graphAfterTurn: !taskId && graphAfterTurn(path), boardTask: !!taskId, images: request.images });
+      await ipcStart({ turnId, projectPath: path, provider: request.provider, model: request.model, effort: request.effort, prompt, history, sessionId, access, trustedFingerprint, skill: request.skill, personalRules: prefs.personalRules, personalMcp: prefs.personalMcp, graphAfterTurn: !taskId && graphAfterTurn(path), boardTask: !!taskId, images: request.images });
       if (turn.stopped) await stopTurn(turnId);
     } catch (e) {
       turns.current.delete(turnId);

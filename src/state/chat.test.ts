@@ -71,9 +71,9 @@ test("un cambio de proveedor pasa el contexto y el plan sin reutilizar la sesió
   const request = { provider: "codex", prompt: "Revisa el plan", model: "gpt-5", planPath: "docs/plans/schema.md" } as const;
   const input = turnInput(chat, request, false);
   expect(input.sessionId).toBeUndefined();
-  expect(input.prompt).toContain("Claude Code: Primero revisa el esquema.");
-  expect(input.prompt).toContain("Project plan: docs/plans/schema.md");
-  expect(input.prompt).toMatch(/Current request:\nRevisa el plan$/);
+  expect(input.history).toContain("Claude Code: Primero revisa el esquema.");
+  expect(input.history).toContain("Project plan: docs/plans/schema.md");
+  expect(input.prompt).toBe("Revisa el plan");
 
   chat = startTurn(chat, request, "t2");
   expect(chat.sessionId).toBeUndefined();
@@ -127,4 +127,29 @@ test("el mensaje del usuario guarda lo pegado aparte y el contexto lo expande", 
   expect(fullText(user)).toBe("mira largo");
   const old = restoreChats({ k: { messages: [{ role: "user", text: "x", images: 2 }] } });
   expect(old.k.messages[0]).toEqual({ role: "user", text: "x", images: undefined });
+});
+
+test("preserva el objetivo y los últimos mensajes sin mezclar historial con la nueva solicitud", () => {
+  const chat = startTurn(emptyChat, { provider: "claude", prompt: "Objetivo 21st" }, "t");
+  for (let i = 0; i < 20; i++) chat.messages.push({ role: "user", text: "Mensaje " + i + " " + "🌙".repeat(3000) + " fin" });
+  const next = turnInput(chat, { provider: "codex", prompt: "Corrige Rust" }, false);
+  expect(next.prompt).toBe("Corrige Rust");
+  const transcript = next.history!.split("context:\n")[1];
+  expect(transcript.length).toBeLessThanOrEqual(16000);
+  expect(transcript).toContain("User: Objetivo 21st");
+  expect(transcript).toContain("User: Mensaje 19");
+  expect(transcript).not.toContain("Mensaje 4 ");
+  expect(transcript).toMatch(/fin$/);
+  expect(transcript).not.toMatch(/[\uD800-\uDFFF]/u);
+  expect(turnInput(emptyChat, { provider: "codex", prompt: "Otro chat" }, false).history).toBeUndefined();
+});
+
+test("un traspaso no vuelve a expandir adjuntos antiguos ni arrastra otro chat", () => {
+  const chat = startTurn(emptyChat, { provider: "claude", prompt: "Revisa datos", shown: { text: "Revisa [#1 +1]", files: [], pasted: { "[#1 +1]": "contenido antiguo" } } }, "t");
+  for (let i = 0; i < 14; i++) chat.messages.push({ role: "user", text: "Nota " + i });
+  const next = turnInput(chat, { provider: "codex", prompt: "Continúa", planPath: "plan.md" }, false);
+  expect(next.history).toContain("Revisa [#1 +1]");
+  expect(next.history).not.toContain("contenido antiguo");
+  expect(next.history).toContain("Project plan: plan.md");
+  expect(next.history).not.toContain("Nota 0");
 });

@@ -17,14 +17,22 @@ pub struct Server {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     env_headers: BTreeMap<String, String>,
     url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    when: Option<Vec<String>>,
 }
 
-pub fn merge(personal: Vec<Server>, project: Vec<Server>) -> Vec<Server> {
+pub fn merge(personal: Vec<Server>, project: Vec<Server>, query: &str) -> Vec<Server> {
     let mut servers = personal;
     for server in project {
         servers.retain(|existing| existing.name != server.name);
         servers.push(server);
     }
+    // A filtered project override must never revive a personal credential.
+    servers.retain(|s| {
+        s.when
+            .as_ref()
+            .is_none_or(|tags| crate::context::active(tags, query))
+    });
     servers
 }
 
@@ -96,6 +104,9 @@ pub fn parse_personal(text: &str) -> Result<Vec<Server>, String> {
     }
     let mut names = HashSet::new();
     for server in &servers {
+        if let Some(tags) = &server.when {
+            crate::context::validate_when(tags)?;
+        }
         if !valid_name(&server.name) || !names.insert(&server.name) {
             return Err(
                 "Use unique MCP names of up to 24 lowercase letters, digits and internal hyphens"
@@ -161,6 +172,7 @@ pub fn from_claude(text: &str, project: &str) -> Result<String, String> {
                 name: name.clone(),
                 env_headers,
                 url: url.into(),
+                when: None,
             })
         })
         .collect();
@@ -207,7 +219,16 @@ pub fn personal_defaults(app: tauri::AppHandle) -> Result<Option<Value>, String>
     }
     let servers = serde_json::to_string_pretty(&data["servers"]).map_err(|e| e.to_string())?;
     validate_personal_mcp(servers.clone())?;
-    Ok(Some(json!({"personalRules":rules,"personalMcp":servers})))
+    let previous = data["previousRules"]
+        .as_str()
+        .filter(|text| !text.is_empty() && text.len() <= crate::editor::RULES_LIMIT);
+    let previous_mcp = data["previousServers"]
+        .as_array()
+        .and_then(|items| serde_json::to_string_pretty(items).ok())
+        .filter(|text| !text.is_empty() && text != "[]" && text.len() <= LIMIT);
+    Ok(Some(
+        json!({"personalRules":rules,"personalMcp":servers,"previousRules":previous,"previousMcp":previous_mcp}),
+    ))
 }
 
 pub fn acp(project: &str, servers: &[Server]) -> Result<Vec<Value>, String> {
@@ -310,16 +331,35 @@ mod tests {
         }
         let shared = parse(r#"[{"name":"docs","url":"https://other.test"}]"#).unwrap();
         assert_eq!(
-            acp("/fixture", &merge(servers, shared)).unwrap()[0]["headers"],
+            acp("/fixture", &merge(servers, shared, "")).unwrap()[0]["headers"],
             json!([])
         );
+    }
+
+    #[test]
+    fn filtered_override_does_not_restore_personal_headers() {
+        let personal = parse_personal(r#"[{"name":"docs","url":"https://a.test","env_headers":{"x-api-key":"MISSING_TEST_KEY"}}]"#).unwrap();
+        let project =
+            parse(r#"[{"name":"docs","url":"https://b.test","when":["provider:codex"]}]"#).unwrap();
+        assert!(merge(personal, project, "claude\nedit\nprovider:codex").is_empty());
+        for invalid in [
+            "[]",
+            r#"[" "]"#,
+            r#"["provider:other"]"#,
+            r#"["mode:wrong"]"#,
+        ] {
+            assert!(parse(&format!(
+                r#"[{{"name":"docs","url":"https://a.test","when":{invalid}}}]"#
+            ))
+            .is_err());
+        }
     }
 
     #[test]
     fn project_servers_override_personal_names() {
         let personal = parse(r#"[{"name":"docs","url":"https://personal.example/mcp"},{"name":"other","url":"https://other.example/mcp"}]"#).unwrap();
         let project = parse(r#"[{"name":"docs","url":"https://project.example/mcp"}]"#).unwrap();
-        let merged = merge(personal, project);
+        let merged = merge(personal, project, "");
         assert_eq!(merged.len(), 2);
         assert_eq!(
             merged

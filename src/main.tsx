@@ -11,24 +11,32 @@ import "./styles/settings.css";
 import "./styles/composer.css";
 import "./styles/ai-composer.css";
 import { personalDefaults } from "./ipc";
-import { applyPrefs, loadPrefs, updatePrefs, watchSystemTheme } from "./state/prefs";
+import { applyPrefs, importedPreference, loadPrefs, updatePrefs, watchSystemTheme } from "./state/prefs";
 import App from "./App";
 
 applyPrefs(loadPrefs());
 watchSystemTheme();
 async function start() {
   try {
-    const prefs = loadPrefs();
-    if (!localStorage.getItem("claude-imported") && (prefs.personalRules === undefined || prefs.personalMcp === undefined)) {
+    const firstImport = !localStorage.getItem("claude-imported");
+    const migration = "phobos.rules-migration.v1";
+    const mcpMigration = "phobos.mcp-migration.v1";
+    const migrateRules = !localStorage.getItem(migration);
+    const migrateMcp = !localStorage.getItem(mcpMigration);
+    if (firstImport || migrateRules || migrateMcp) {
       const imported = await personalDefaults();
       if (imported) {
-        updatePrefs({
-          personalRules: prefs.personalRules ?? imported.personalRules,
-          personalMcp: prefs.personalMcp ?? imported.personalMcp,
-        });
+        const prefs = loadPrefs();
+        const personalRules = importedPreference(prefs.personalRules, imported.personalRules, migrateRules ? imported.previousRules : null, firstImport);
+        const personalMcp = importedPreference(prefs.personalMcp, imported.personalMcp, migrateMcp ? imported.previousMcp : null, firstImport);
+        if (personalRules !== prefs.personalRules || personalMcp !== prefs.personalMcp) {
+          updatePrefs({ personalRules, personalMcp });
+        }
         const saved = loadPrefs();
-        if (saved.personalRules !== undefined && saved.personalMcp !== undefined) {
+        if (saved.personalRules === personalRules && saved.personalMcp === personalMcp) {
           localStorage.setItem("claude-imported", "yes");
+          localStorage.setItem(migration, "yes");
+          if (imported.previousMcp) localStorage.setItem(mcpMigration, "yes");
         }
       }
     }

@@ -66,7 +66,26 @@ export function usageReport(provider: ProviderId, value: unknown): { groups: Usa
   return { groups: windows.length ? [{ name: "Claude Code", windows }] : [], breakdown };
 }
 
-export type Turn = { ts: number; provider: ProviderId; ok: boolean; costUsd?: number; durationMs?: number };
+export type Turn = { ts: number; provider: ProviderId; model?: string; tokens?: number; ok: boolean; costUsd?: number; durationMs?: number };
+export function usageByModel(turns: Turn[]) {
+  const rows = new Map<string, { id: ProviderId; model?: string; count: number; failed: number; ms: number; cost?: number; tokens: number; reported: number }>();
+  for (const turn of turns) {
+    const model = typeof turn.model === "string" ? turn.model.trim() || undefined : undefined;
+    const key = turn.provider + ":" + (model ?? "");
+    const row = rows.get(key) ?? { id: turn.provider, model, count: 0, failed: 0, ms: 0, tokens: 0, reported: 0, cost: undefined };
+    row.count++;
+    if (!turn.ok) row.failed++;
+    row.ms += turn.durationMs ?? 0;
+    if (typeof turn.costUsd === "number") row.cost = (row.cost ?? 0) + turn.costUsd;
+    if (typeof turn.tokens === "number" && Number.isSafeInteger(turn.tokens) && turn.tokens >= 0) {
+      row.tokens += turn.tokens;
+      row.reported++;
+    }
+    rows.set(key, row);
+  }
+  return [...rows.values()].sort((a, b) => b.count - a.count);
+}
+
 const KEY = "phobos.usage";
 const DAY = 86_400_000;
 const listeners = new Set<() => void>();

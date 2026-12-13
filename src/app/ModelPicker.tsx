@@ -17,9 +17,28 @@ function Badge({ vendor }: { vendor: string }) {
 
 export type ModelPreferences = Pick<Prefs, "models" | "modelEfforts" | "favoriteModels">;
 
-export function modelEffort(prefs: ModelPreferences, provider: ProviderId, model: string) {
-  if (!EFFORTS[provider].length) return;
-  return prefs.modelEfforts?.[`${provider}/${model}`] ?? prefs.models[provider]?.effort;
+export function effortsFor(provider: ProviderId, model: string, catalog: ModelOption[]) {
+  return catalog.find((o) => o.provider === provider && o.id === model)?.efforts ?? EFFORTS[provider];
+}
+
+export function modelEffort(prefs: ModelPreferences, provider: ProviderId, model: string, catalog: ModelOption[] = []) {
+  const levels = effortsFor(provider, model, catalog);
+  const override = prefs.modelEfforts?.[`${provider}/${model}`];
+  if (override && levels.includes(override)) return override;
+  const saved = prefs.models[provider];
+  if (saved?.model && saved.model !== model) return;
+  return saved?.effort && levels.includes(saved.effort) ? saved.effort : undefined;
+}
+
+export function useModelCatalog() {
+  const [options, setOptions] = useState<ModelOption[]>([]);
+  useEffect(() => {
+    void listModels().catch(() => []).then((list) => setOptions(ORDER.flatMap((id) => {
+      const own = list.filter((o) => o.provider === id);
+      return own.length ? own : [{ provider: id, vendor: brands[id], id: "", label: providerNames[id] }];
+    })));
+  }, []);
+  return options;
 }
 
 export function ModelPicker({ provider, model, auto, setAuto, prefs, updatePrefs, catalog, ready, disabled, pick }: {
@@ -27,34 +46,24 @@ export function ModelPicker({ provider, model, auto, setAuto, prefs, updatePrefs
   prefs: ModelPreferences; updatePrefs: (change: Partial<ModelPreferences>) => void; catalog?: ModelOption[];
   ready: (id: ProviderId) => boolean; disabled: boolean; pick: (provider: ProviderId, model: string) => void;
 }) {
-  const [loaded, setOptions] = useState<ModelOption[]>([]);
   const [query, setQuery] = useState("");
   const [onlyFav, setOnlyFav] = useState(false);
   const [hover, setHover] = useState<{ item: ModelOption; bottom: number }>();
-  const options = catalog ?? loaded;
-  const effort = modelEffort(prefs, provider, model);
+  const options = catalog ?? [];
+  const effort = modelEffort(prefs, provider, model, options);
   const favorites = prefs.favoriteModels ?? [];
-  useEffect(() => {
-    if (catalog) return;
-    // Los CLI sin catálogo siguen disponibles con su modelo predeterminado.
-    void listModels().catch(() => []).then((list) => setOptions(ORDER.flatMap((id) => {
-      const own = list.filter((o) => o.provider === id);
-      return own.length ? own : [{ provider: id, vendor: brands[id], id: "", label: providerNames[id] }];
-    })));
-  }, [catalog]);
-
   const current = options.find((o) => o.provider === provider && o.id === model);
   const shown = model ? current?.label ?? model : providerNames[provider];
   const favCount = options.filter((o) => favorites.includes(keyOf(o))).length;
-  const effortOf = (o: ModelOption) => modelEffort(prefs, o.provider, o.id);
+  const effortOf = (o: ModelOption) => modelEffort(prefs, o.provider, o.id, options);
   const q = query.trim().toLowerCase();
   const visible = options.filter((o) => (!onlyFav || favorites.includes(keyOf(o)))
     && `${o.label} ${o.id} ${vendorName(o.vendor)} ${providerNames[o.provider]} ${effortOf(o) ?? ""} ${effortLabel(effortOf(o))}`.toLowerCase().includes(q));
 
   function showEffort(item: ModelOption, row: HTMLElement) {
-    if (!ready(item.provider) || !EFFORTS[item.provider].length) return setHover(undefined);
+    if (!ready(item.provider) || !(item.efforts ?? EFFORTS[item.provider]).length) return setHover(undefined);
     const panel = row.closest("[popover]")!.getBoundingClientRect();
-    setHover({ item, bottom: Math.max(0, Math.min(panel.height - 226, panel.bottom - row.getBoundingClientRect().bottom)) });
+    setHover({ item, bottom: Math.max(0, Math.min(panel.height - (50 + 36 * ((item.efforts ?? EFFORTS[item.provider]).length + 1)), panel.bottom - row.getBoundingClientRect().bottom)) });
   }
 
   function select(item: ModelOption, close: () => void, level?: Effort) {
@@ -119,7 +128,7 @@ export function ModelPicker({ provider, model, auto, setAuto, prefs, updatePrefs
                             <Star size={13} />
                           </button>
                           {selected && <Check size={15} />}
-                          {available && !!EFFORTS[o.provider].length &&
+                          {available && !!(o.efforts ?? EFFORTS[o.provider]).length &&
                             <button type="button" aria-label={t("Effort for {0}", o.label)} onClick={(e) => {
                               showEffort(o, e.currentTarget);
                               requestAnimationFrame(() => document.querySelector<HTMLButtonElement>("#model-pop .model-effort button")?.focus());
@@ -136,7 +145,7 @@ export function ModelPicker({ provider, model, auto, setAuto, prefs, updatePrefs
             {hover && (
               <div className="model-effort" style={{ bottom: hover.bottom }} role="group" aria-label={t("Effort for {0}", hover.item.label)}>
                 <div>{t("Effort")}</div>
-                {EFFORTS[hover.item.provider].map((e) =>
+                {(hover.item.efforts ?? EFFORTS[hover.item.provider]).map((e) =>
                   <button key={e} type="button" aria-pressed={effortOf(hover.item) === e} onClick={() => select(hover.item, close, e)}>
                     {effortLabel(e)}{effortOf(hover.item) === e && <Check size={15} />}
                   </button>)}

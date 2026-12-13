@@ -16,3 +16,4 @@ spike-results.json
 *.pfx
 DESIGN_STICH/
 .impeccable/
+graphify-out/

@@ -1,4 +1,5 @@
 mod agent;
+mod context;
 mod command_acp;
 mod attachments;
 mod checkpoint;

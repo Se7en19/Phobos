@@ -266,7 +266,7 @@ const sharedJson: Record<Kind, { title: string; path: string; description: strin
   mcp: {
     title: "MCP servers", path: sharedMcpPath, add: "Add server", edit: "Edit servers", importLabel: "Import Claude MCP",
     description: "HTTPS servers for Claude Code, Codex, OpenCode and Command Code (edit mode) after project review.",
-    example: '[\n  { "name": "docs", "url": "https://docs.example.com/mcp" }\n]',
+    example: '[\n  { "name": "docs", "url": "https://docs.example.com/mcp", "when": ["docs", "api"] }\n]',
     empty: "Save a JSON array of names and HTTPS endpoints without credentials, headers or query strings.",
   },
   hooks: {
@@ -278,7 +278,7 @@ const sharedJson: Record<Kind, { title: string; path: string; description: strin
   plugins: {
     title: "Plugins", path: sharedPluginsPath, add: "Add plugin", edit: "Edit plugins", importLabel: "Import Claude plugins",
     description: "Locally cached Claude Code plugins enabled for this project after review.",
-    example: '{\n  "claude": ["docs@team"]\n}',
+    example: '{\n  "claude": ["docs@team"],\n  "when": { "docs@team": ["docs", "mode:plan"] }\n}',
     empty: "List plugin IDs as name@marketplace. Install them in Claude Code's user scope first.",
   },
 };
@@ -386,6 +386,7 @@ export function SharedJsonSettings({ kind, project, exists, content, edit }: { k
         {!exists && <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => run(importClaude)}>{t(copy.importLabel)}</button>}
         <button type="button" className="btn btn-primary" disabled={busy} onClick={() => run(() => edit())}>{t(exists ? copy.edit : copy.add)}</button>
       </>}>
+      {kind !== "hooks" && <p style={secondary}>{t("With a when filter, Phobos loads the item if any keyword, provider or mode matches. Without a filter, it loads on every compatible turn.")}</p>}
       {kind === "mcp" && <section className="card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
         <strong>{t("Personal MCP servers")}</strong>
         <p style={secondary}>{t("All projects · Command Code requires edit mode. Import accepts HTTPS servers and API headers that reference environment variables. Review each destination before saving. Literal keys and unsupported servers are omitted. Approved project servers take precedence by name.")}</p>

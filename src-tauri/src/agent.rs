@@ -23,6 +23,8 @@ struct Envelope<'a> {
     turn_id: &'a str,
     #[serde(flatten)]
     event: &'a AgentEvent,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tokens: Option<u64>,
 }
 
 /// Primer campo de texto útil del input de una herramienta, para mostrarlo en una línea.
@@ -88,8 +90,32 @@ fn response(value: &Value) -> Vec<AgentEvent> {
     value.as_str().filter(|s| !s.is_empty()).map(|s| AgentEvent::Text { text: s.into() }).into_iter().collect()
 }
 
+#[cfg(test)]
 fn normalize_provider(provider: ProviderId, line: &str) -> Vec<AgentEvent> {
+    stream_events(provider, line, &mut None)
+}
+
+fn reported_tokens(provider: ProviderId, v: &Value) -> Option<u64> {
+    let usage = &v["usage"];
+    match (provider, v["type"].as_str()?) {
+        (ProviderId::Claude, "result") => {
+            let total = usage["input_tokens"].as_u64()?.checked_add(usage["output_tokens"].as_u64()?)?;
+            total.checked_add(usage["cache_creation_input_tokens"].as_u64().unwrap_or(0))?
+                .checked_add(usage["cache_read_input_tokens"].as_u64().unwrap_or(0))
+        }
+        // Codex includes cached tokens in input_tokens.
+        (ProviderId::Codex, "turn.completed") => usage["input_tokens"].as_u64()?.checked_add(usage["output_tokens"].as_u64()?),
+        (ProviderId::Opencode, "step_finish") => v["part"]["tokens"]["total"].as_u64(),
+        (ProviderId::Command, "result") => usage["totalTokens"].as_u64(),
+        _ => None,
+    }
+}
+
+fn stream_events(provider: ProviderId, line: &str, tokens: &mut Option<u64>) -> Vec<AgentEvent> {
     let Ok(v) = serde_json::from_str::<Value>(line) else { return vec![] };
+    if let Some(count) = reported_tokens(provider, &v) {
+        *tokens = if provider == ProviderId::Opencode { tokens.unwrap_or(0).checked_add(count) } else { Some(count) };
+    }
     match provider {
         ProviderId::Claude => normalize_claude(&v),
         ProviderId::Codex => match v["type"].as_str() {
@@ -186,7 +212,7 @@ impl Drop for StartingTurn<'_> {
 }
 
 fn emit(app: &AppHandle, turn_id: &str, event: &AgentEvent) {
-    let _ = app.emit("agent-event", Envelope { turn_id, event });
+    let _ = app.emit("agent-event", Envelope { turn_id, event, tokens: None });
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
@@ -224,8 +250,8 @@ fn effort_level<'a>(effort: Option<&'a str>, allowed: &[&str]) -> Option<&'a str
 fn build_provider_command_with_mcp(
     provider: ProviderId, bin: std::path::PathBuf, project_path: &str, prompt: &str,
     session_id: Option<&str>, model: Option<&str>, effort: Option<&str>, access: AgentAccess, approved: Option<&ProjectConfig>,
-    images: &[std::path::PathBuf], personal_mcp: Vec<mcp::Server>,
-) -> Result<Command, String> {
+    images: &[std::path::PathBuf], personal_mcp: Vec<mcp::Server>, query: &str,
+) -> Result<(Command, Vec<Value>), String> {
     if access == AgentAccess::Auto && (approved.is_none() || !matches!(provider, ProviderId::Claude | ProviderId::Codex)) {
         return Err("Auto mode requires a trusted project and a supported provider".into());
     }
@@ -242,7 +268,12 @@ fn build_provider_command_with_mcp(
         return Err("Invalid agent session ID".into());
     }
     let mut cmd = Command::new(&bin);
-    let servers = mcp::merge(personal_mcp, approved.map_or_else(|| Ok(vec![]), ProjectConfig::mcp_servers)?);
+    let servers = if provider == ProviderId::Command && access != AgentAccess::Edit {
+        vec![]
+    } else {
+        mcp::merge(personal_mcp, approved.map_or_else(|| Ok(vec![]), ProjectConfig::mcp_servers)?, query)
+    };
+    let mut acp_servers = vec![];
     match provider {
         ProviderId::Claude => {
             let mode = match access {
@@ -254,7 +285,7 @@ fn build_provider_command_with_mcp(
             cmd = build_command(bin, project_path, prompt, session_id, mode, approved.is_some());
             mcp::configure(&mut cmd, provider, project_path, &servers);
             if let Some(config) = approved {
-                let settings = config.claude_settings()?;
+                let settings = config.claude_settings(query)?;
                 if settings != serde_json::json!({}) {
                     cmd.arg(format!("--settings={settings}"));
                 }
@@ -274,7 +305,7 @@ fn build_provider_command_with_mcp(
             }
             mcp::configure(&mut cmd, provider, project_path, &servers);
             if let Some(model) = model { cmd.arg(format!("--model={model}")); }
-            if let Some(level) = effort_level(effort, &["low", "medium", "high", "xhigh"]) { cmd.args(["--config", &format!("model_reasoning_effort=\"{level}\"")]); }
+            if let Some(level) = crate::providers::codex_effort(model, effort) { cmd.args(["--config", &format!("model_reasoning_effort=\"{level}\"")]); }
             if let Some(id) = session_id { cmd.args(["resume", id]); }
             for image in images { cmd.arg("--image").arg(image); }
             cmd.args(["--", prompt]);
@@ -282,6 +313,7 @@ fn build_provider_command_with_mcp(
         ProviderId::Command => {
             cmd.args(["--safe-mode", "--skip-onboarding", "--no-auto-update"]);
             if access == AgentAccess::Edit {
+                acp_servers = mcp::acp(project_path, &servers)?;
                 cmd.arg("acp");
             } else {
                 cmd.args(["--output-format", "json", "--permission-mode", "plan"]);
@@ -302,12 +334,12 @@ fn build_provider_command_with_mcp(
         }
     }
     cmd.current_dir(project_path).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    Ok(cmd)
+    Ok((cmd, acp_servers))
 }
 
 #[cfg(test)]
 fn build_provider_command(provider: ProviderId, bin: std::path::PathBuf, project_path: &str, prompt: &str, session_id: Option<&str>, model: Option<&str>, effort: Option<&str>, access: AgentAccess, approved: Option<&ProjectConfig>, images: &[std::path::PathBuf]) -> Result<Command, String> {
-    build_provider_command_with_mcp(provider, bin, project_path, prompt, session_id, model, effort, access, approved, images, vec![])
+    build_provider_command_with_mcp(provider, bin, project_path, prompt, session_id, model, effort, access, approved, images, vec![], &format!("{provider:?}\n{access:?}\n{prompt}").to_lowercase()).map(|(cmd, _)| cmd)
 }
 
 fn read_only_workspace_command(cmd: Command, sandbox: &std::path::Path, project: &std::path::Path) -> Command {
@@ -332,6 +364,7 @@ pub async fn start_turn(
     project_path: String,
     provider: ProviderId,
     prompt: String,
+    history: Option<String>,
     session_id: Option<String>,
     model: Option<String>,
     effort: Option<String>,
@@ -347,7 +380,7 @@ pub async fn start_turn(
     if personal_rules.as_ref().is_some_and(|rules| rules.len() > crate::editor::RULES_LIMIT || rules.contains('\0')) {
         return Err("Personal rules must be valid text up to 32 KiB".into());
     }
-    let mut personal_mcp = match personal_mcp.filter(|text| !text.trim().is_empty()) {
+    let personal_mcp = match personal_mcp.filter(|text| !text.trim().is_empty()) {
         Some(text) if text.len() <= mcp::LIMIT => mcp::parse_personal(&text)?,
         Some(_) => return Err("MCP configuration exceeds 16 KiB".into()),
         None => vec![],
@@ -420,22 +453,21 @@ pub async fn start_turn(
     let (mut cmd, acp_turn) = tauri::async_runtime::spawn_blocking(move || {
         let config = read_config(&path);
         let trusted = config.is_trusted(trusted_fingerprint.as_deref());
+        let query = format!("{provider:?}\n{access:?}\n{}\n{prompt}", skill.as_deref().unwrap_or_default()).to_lowercase();
+        // Historical mentions must not activate optional tools or rules.
+        let prompt = match history.filter(|h| !h.is_empty()) {
+            Some(history) => format!("{history}\n\nCurrent request:\n{prompt}"),
+            None => prompt,
+        };
         let prompt = if access == AgentAccess::Plan && !board_task {
             format!("Analyze the request and propose a plan without modifying files.\n\n{prompt}")
         } else { prompt };
         let prompt = match skill.as_deref().and_then(|name| name.strip_prefix("personal:")) {
-            Some(name) => crate::personal_skills::apply(&skill_app, prompt, name)?,
-            None => apply_skill(prompt, &config, trusted, skill.as_deref())?,
+            Some(name) => crate::personal_skills::apply(&skill_app, prompt, name, &query)?,
+            None => apply_skill(prompt, &config, trusted, skill.as_deref(), &query)?,
         };
-        let prompt = apply_shared_rules(prompt, &config, trusted);
-        let rules = personal_rules.as_deref().filter(|rules| !trusted || config.content(crate::editor::RULES_PATH).map(str::trim) != Some(rules.trim()));
-        let prompt = apply_personal_rules(prompt, rules);
-        let prompt = if session_id.is_none() { format!("Work efficiently: inspect only relevant context, reuse existing code, keep tool output and replies concise, and preserve correctness.\n\n{prompt}") } else { prompt };
-        let acp_servers = if provider == ProviderId::Command && access == AgentAccess::Edit {
-            let project = if trusted { config.mcp_servers()? } else { vec![] };
-            mcp::acp(&path,&mcp::merge(std::mem::take(&mut personal_mcp),project))?
-        } else { vec![] };
-        let mut cmd = build_provider_command_with_mcp(provider, bin, &path, &prompt, session_id.as_deref(), model.as_deref(), effort.as_deref(), access, trusted.then_some(&config), &images, personal_mcp)?;
+        let prompt = apply_rules(prompt, &config, trusted, personal_rules.as_deref(), &query);
+        let (mut cmd, acp_servers) = build_provider_command_with_mcp(provider, bin, &path, &prompt, session_id.as_deref(), model.as_deref(), effort.as_deref(), access, trusted.then_some(&config), &images, personal_mcp, &query)?;
         if let Some((sandbox, project)) = workspace {
             return Ok((read_only_workspace_command(cmd, &sandbox, &project), None));
         }
@@ -471,12 +503,13 @@ pub async fn start_turn(
         let started = std::time::Instant::now();
         let mut result = None;
         let mut has_session = false;
+        let mut tokens = None;
         if let Some(turn) = acp_turn {
             let completion = turn.run(stdin.expect("ACP uses piped stdin"), BufReader::new(stdout), |event| emit(&app, &turn_id, &event));
             result = Some(AgentEvent::Done { ok: completion.is_ok(), error: completion.err(), cost_usd: None, duration_ms: None });
         } else {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                for ev in normalize_provider(provider, &line) {
+                for ev in stream_events(provider, &line, &mut tokens) {
                     match ev {
                         AgentEvent::Done { .. } => result = Some(ev),
                         AgentEvent::Session { .. } if has_session => {},
@@ -514,7 +547,7 @@ pub async fn start_turn(
                 AgentEvent::Done { ok: false, error: Some(message), cost_usd: None, duration_ms: elapsed }
             }
         };
-        emit(&app, &turn_id, &result);
+        let _ = app.emit("agent-event", Envelope { turn_id: &turn_id, event: &result, tokens });
         if graph_after_turn && !board_task {
             let _ = crate::graph::schedule(&app, &project_path);
         }
@@ -550,10 +583,10 @@ impl ProjectConfig {
         self.content(mcp::PATH).map_or_else(|| Ok(vec![]), mcp::parse)
     }
 
-    fn claude_settings(&self) -> Result<Value, String> {
+    fn claude_settings(&self, query: &str) -> Result<Value, String> {
         let mut settings = self.content(hooks::PATH).map_or_else(|| Ok(serde_json::json!({})), hooks::parse)?;
         if let Some(text) = self.content(plugins::PATH) {
-            let ids = plugins::parse(text)?;
+            let ids = plugins::parse_for(text, Some(query))?;
             if !ids.is_empty() {
                 settings["enabledPlugins"] = plugins::enabled_settings(ids, &crate::editor::claude_plugin_ids()?)?;
             }
@@ -565,13 +598,24 @@ impl ProjectConfig {
 const CONFIG_FILES: &[&str] = &[".claude/settings.json", ".claude/settings.local.json", ".mcp.json", crate::editor::RULES_PATH, mcp::PATH, hooks::PATH, plugins::PATH];
 const CONFIG_MAX: usize = 256 * 1024;
 
-fn apply_shared_rules(prompt: String, config: &ProjectConfig, trusted: bool) -> String {
-    if trusted {
-        if let Some(rules) = config.files.iter().find(|f| f.file == crate::editor::RULES_PATH && !f.content.trim().is_empty()) {
-            return format!("Current shared project rules from {}:\n{}\n\nUser request:\n{prompt}", rules.file, rules.content);
-        }
+fn apply_rules(prompt: String, config: &ProjectConfig, trusted: bool, personal: Option<&str>, query: &str) -> String {
+    let personal = crate::context::select(personal.unwrap_or_default(), query);
+    let path = crate::editor::RULES_PATH;
+    let Some(shared) = config.content(path).filter(|_| trusted) else {
+        return apply_personal_rules(prompt, Some(&personal));
+    };
+    let shared = crate::context::select(shared, query);
+    if shared.trim().is_empty() {
+        return apply_personal_rules(prompt, Some(&personal));
     }
-    prompt
+    // Preserve project attribution when both copies are identical. Only strip a complete
+    // personal preamble before a new heading, never individual lines or similar rules.
+    let same = shared.trim() == personal.trim();
+    let project = shared.strip_prefix(personal.trim_end())
+        .filter(|rest| !personal.trim().is_empty() && (rest.starts_with('\n') || rest.starts_with("\r\n")) && rest.trim_start().starts_with("# "))
+        .map(str::trim_start).unwrap_or(&shared);
+    let prompt = format!("Current shared project rules from {path}:\n{project}\n\nUser request:\n{prompt}");
+    apply_personal_rules(prompt, (!same).then_some(&personal))
 }
 
 fn apply_personal_rules(prompt: String, rules: Option<&str>) -> String {
@@ -581,7 +625,7 @@ fn apply_personal_rules(prompt: String, rules: Option<&str>) -> String {
     }
 }
 
-fn apply_skill(prompt: String, config: &ProjectConfig, trusted: bool, skill: Option<&str>) -> Result<String, String> {
+fn apply_skill(prompt: String, config: &ProjectConfig, trusted: bool, skill: Option<&str>, query: &str) -> Result<String, String> {
     let Some(name) = skill else { return Ok(prompt); };
     if !trusted {
         return Err("Review and trust the current project configuration before using a skill".into());
@@ -589,7 +633,7 @@ fn apply_skill(prompt: String, config: &ProjectConfig, trusted: bool, skill: Opt
     let path = crate::editor::skill_path(name)?;
     let skill = config.files.iter().find(|file| file.file == path && !file.content.trim().is_empty())
         .ok_or("The selected skill is missing or empty")?;
-    Ok(format!("Use the selected project skill {name} from {}:\n{}\n\nUser request:\n{prompt}", skill.file, skill.content))
+    Ok(format!("Use the selected project skill {name} from {}:\n{}\n\nUser request:\n{prompt}", skill.file, crate::context::select(&skill.content, query)))
 }
 
 /// OpenCode carga plugins y servidores MCP del proyecto aunque OPENCODE_DISABLE_PROJECT_CONFIG=1
@@ -842,8 +886,23 @@ mod tests {
     fn personal_mcp_is_configured_without_project_trust() {
         for provider in [ProviderId::Claude, ProviderId::Codex] {
             let servers = mcp::parse(r#"[{"name":"docs","url":"https://docs.example.test/mcp"}]"#).unwrap();
-            let cmd = build_provider_command_with_mcp(provider, "cli".into(), "/project", "prompt", None, None, None, AgentAccess::Standard, None, &[], servers).unwrap();
+            let cmd = build_provider_command_with_mcp(provider, "cli".into(), "/project", "prompt", None, None, None, AgentAccess::Standard, None, &[], servers, "prompt").unwrap().0;
             assert!(cmd.get_args().any(|arg| arg.to_string_lossy().contains("https://docs.example.test/mcp")));
+        }
+    }
+
+    #[test]
+    fn optional_tools_match_the_request_before_rules_are_added() {
+        let build = |provider, access, request: &str| {
+            let servers = mcp::parse(r#"[{"name":"design","url":"https://design.test/mcp","when":["diseño","21st"]}]"#).unwrap();
+            let query = format!("{provider:?}\n{access:?}\n{request}").to_lowercase();
+            let (cmd, acp) = build_provider_command_with_mcp(provider, "cli".into(), "/project", "Rules mention 21st", None, None, None, access, None, &[], servers, &query).unwrap();
+            format!("{cmd:?} {acp:?}").contains("design.test")
+        };
+        for provider in [ProviderId::Claude, ProviderId::Codex, ProviderId::Opencode, ProviderId::Command] {
+            assert!(!build(provider, AgentAccess::Edit, "Fix a Rust test"));
+            assert!(build(provider, AgentAccess::Edit, "Diseño móvil"));
+            assert_eq!(build(provider, AgentAccess::Plan, "21st"), provider != ProviderId::Command);
         }
     }
 
@@ -991,18 +1050,34 @@ mod tests {
         let project = root.to_str().unwrap();
         let reviewed = read_config(project);
         assert!(!reviewed.fingerprint.is_empty());
-        assert!(apply_skill("Review this".into(), &reviewed, true, Some("review-plan"))
+        assert!(apply_skill("Review this".into(), &reviewed, true, Some("review-plan"), "review this")
             .unwrap().contains("Check the acceptance criteria.\n"));
-        assert_eq!(apply_skill("Review this".into(), &reviewed, true, None).unwrap(), "Review this");
-        assert!(apply_skill("Review this".into(), &reviewed, true, Some("../review-plan")).is_err());
+        assert_eq!(apply_skill("Review this".into(), &reviewed, true, None, "review this").unwrap(), "Review this");
+        assert!(apply_skill("Review this".into(), &reviewed, true, Some("../review-plan"), "review this").is_err());
         std::fs::write(&skill, "Changed skill\n").unwrap();
         let changed = read_config(project);
         assert_ne!(reviewed.fingerprint, changed.fingerprint);
-        assert!(apply_skill("Review this".into(), &changed, false, Some("review-plan")).is_err());
+        assert!(apply_skill("Review this".into(), &changed, false, Some("review-plan"), "review this").is_err());
         std::fs::remove_file(&skill).unwrap();
         std::os::unix::fs::symlink("/dev/null", &skill).unwrap();
         assert!(read_config(project).fingerprint.is_empty());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_provider_usage_counts_and_cache_is_included_once() {
+        let mut tokens = None;
+        stream_events(ProviderId::Codex, r#"{"type":"item.completed","usage":{"input_tokens":9,"output_tokens":9}}"#, &mut tokens);
+        assert_eq!(tokens, None);
+        stream_events(ProviderId::Codex, r#"{"type":"turn.completed","usage":{"input_tokens":7,"cached_input_tokens":4,"output_tokens":2}}"#, &mut tokens);
+        assert_eq!(tokens, Some(9));
+        stream_events(ProviderId::Claude, r#"{"type":"result","usage":{"input_tokens":2,"cache_creation_input_tokens":1,"cache_read_input_tokens":4,"output_tokens":3}}"#, &mut tokens);
+        assert_eq!(tokens, Some(10));
+        tokens = None;
+        for _ in 0..2 {
+            stream_events(ProviderId::Opencode, r#"{"type":"step_finish","part":{"tokens":{"total":4}}}"#, &mut tokens);
+        }
+        assert_eq!(tokens, Some(8));
     }
 
     #[test]
@@ -1015,9 +1090,24 @@ mod tests {
         std::fs::write(&file, "Respond in Spanish.\n").unwrap();
         let reviewed = read_config(path);
         assert_ne!(empty.fingerprint, reviewed.fingerprint);
-        assert_eq!(apply_shared_rules("Draft a plan".into(), &reviewed, false), "Draft a plan");
-        assert_eq!(apply_shared_rules("Draft a plan".into(), &reviewed, true),
+        assert_eq!(apply_rules("Draft a plan".into(), &reviewed, false, None, ""), "Draft a plan");
+        assert_eq!(apply_rules("Draft a plan".into(), &reviewed, true, None, ""),
             "Current shared project rules from .phobos/rules.md:\nRespond in Spanish.\n\n\nUser request:\nDraft a plan");
+        let conditional = "Always\n<!-- phobos:when provider:codex -->\nOnly Codex\n<!-- /phobos:when -->";
+        let filtered = apply_rules("Plan".into(), &reviewed, false, Some(conditional), "claude\nplan\n");
+        assert!(filtered.contains("Always") && !filtered.contains("Only Codex"));
+        let mut extended = read_config(path);
+        extended.files[0].content.push_str("\n# Extra\nKeep me");
+        let personal = Some("Respond in Spanish.");
+        let approved = apply_rules("Plan".into(), &extended, true, personal, "");
+        let different = apply_rules("Plan".into(), &extended, true, Some("Respond in Mexican Spanish."), "");
+        assert!(different.contains("Respond in Spanish.") && different.contains("Respond in Mexican Spanish."));
+        assert_eq!(approved.matches("Respond in Spanish.").count(), 1);
+        assert!(approved.contains("# Extra"));
+        let untrusted = apply_rules("Plan".into(), &extended, false, personal, "");
+        assert!(untrusted.contains("Respond in Spanish.") && !untrusted.contains("Extra"));
+        let same = apply_rules("Plan".into(), &reviewed, true, personal, "");
+        assert_eq!(same.matches("Respond in Spanish.").count(), 1);
         std::fs::write(&file, "Respond in French.\n").unwrap();
         assert_ne!(reviewed.fingerprint, read_config(path).fingerprint);
         assert_eq!(reviewed.files[0].content, "Respond in Spanish.\n");

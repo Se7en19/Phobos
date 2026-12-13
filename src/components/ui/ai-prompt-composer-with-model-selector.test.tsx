@@ -31,3 +31,14 @@ test("agrupa modelos del mismo proveedor incluso si el catálogo viene intercala
   expect(groups[0]).toMatch(/aria-label="Claude Code".*Sonnet.*Opus/);
   expect(groups[1]).toMatch(/aria-label="Codex".*GPT/);
 });
+
+test("el esfuerzo se limita al modelo elegido y a las capacidades publicadas", () => {
+  const prefs = { models: { codex: { model: "a", effort: "high" } }, modelEfforts: { "codex/b": "ultra" } } as const;
+  const catalog = [{ provider: "codex" as const, vendor: "openai", id: "b", label: "B", efforts: ["ultra" as const] }];
+  expect(modelEffort(prefs, "codex", "b", catalog)).toBe("ultra");
+  expect(modelEffort(prefs, "codex", "b", [])).toBeUndefined();
+  expect(modelEffort(prefs, "codex", "c", catalog)).toBeUndefined();
+  expect(modelEffort(prefs, "codex", "a", catalog)).toBe("high");
+  expect(modelEffort(prefs, "codex", "a", [{ ...catalog[0], id: "a", efforts: [] }])).toBeUndefined();
+  expect(modelEffort(prefs, "opencode", "a", catalog)).toBeUndefined();
+});

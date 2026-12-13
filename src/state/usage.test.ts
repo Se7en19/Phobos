@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "vitest";
-import { usageReport, lastWeek } from "./usage";
+import { usageReport, usageByModel, lastWeek } from "./usage";
 
 describe("usageReport", () => {
   it("shows all reported Codex windows and their used percentages", () => {
@@ -40,4 +40,13 @@ test("lastWeek agrupa por día y proveedor, con hoy al final", () => {
   expect(week).toHaveLength(7);
   expect(week[6].counts).toEqual({ claude: 2, codex: 1 });
   expect(week[0].counts).toEqual({ codex: 1 });
+});
+
+test("groups selected models separately without inventing missing measurements", () => {
+  const turn = { ts: 1, provider: "codex", ok: true } as const;
+  const rows = usageByModel([turn, { ...turn, model: "a", tokens: 9, costUsd: 0 }, { ...turn, model: "a", ok: false }, { ...turn, provider: "claude", model: "a" }]);
+  expect(rows).toHaveLength(3);
+  expect(rows[0]).toMatchObject({ count: 2, reported: 1, tokens: 9, failed: 1, cost: 0 });
+  expect(rows[1].cost).toBeUndefined();
+  expect(rows[1].reported).toBe(0);
 });

@@ -1,4 +1,6 @@
 export default {
+  "Use a nonempty when list with valid keywords, providers or modes": ["Incluye en when al menos una palabra clave, un proveedor o un modo válido.", "请在 when 中填写至少一个有效的关键词、提供商或模式。", "when में कम से कम एक मान्य शब्द, प्रदाता या मोड जोड़ें।", "أضف كلمة أو مزوّدًا أو وضعًا صالحًا واحدًا على الأقل إلى when."],
+  "Only listed Claude plugins can have a when filter": ["Usa when solo con los plugins de la lista claude.", "只有 claude 列表中的插件可以使用 when 筛选条件。", "when फ़िल्टर सिर्फ़ claude सूची के प्लगइन पर लगाएँ।", "استخدم مرشّح when للإضافات المدرجة في قائمة claude فقط."],
   "Turn started": ["Inició el turno","本轮已开始","चरण शुरू हुआ","بدأت الجولة"],
   "Turn finished": ["Terminó el turno","本轮已结束","चरण पूरा हुआ","انتهت الجولة"],
   "Board task": ["Tarea del tablero","看板任务","बोर्ड का काम","مهمة من اللوحة"],
