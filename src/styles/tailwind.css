@@ -2,11 +2,3 @@
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
-
-/* Scope the preflight rules needed by Kokonut to its own markup. */
-@layer base {
-  .kokonut-reasoning :is(p, ol) { margin: 0; padding: 0; }
-  .kokonut-reasoning button { border: 0; padding: 0; background: transparent; color: inherit; cursor: pointer; }
-  .kokonut-reasoning svg { display: block; }
-}
-.kokonut-reasoning button:disabled { opacity: 1; cursor: default; }

@@ -87,4 +87,4 @@ pnpm build
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
-El frontend usa React, TypeScript y Vite. La aplicación de escritorio utiliza Tauri y Rust. El componente de actividad incorpora código de Kokonut UI; su aviso de licencia está en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+El frontend usa React, TypeScript y Vite. La aplicación de escritorio utiliza Tauri y Rust.
