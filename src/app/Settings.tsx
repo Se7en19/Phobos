@@ -1,6 +1,7 @@
 import { t } from "../state/i18n";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, type PointerEvent, type ReactNode } from "react";
 import { Icon } from "../ui/Icon";
+import { Toasts } from "../ui/toast";
 
 export type SettingsPage = string;
 
@@ -15,45 +16,53 @@ const SECTIONS: [string, string[]][] = [
   ["Advanced", ["Logs", "Data & cache location", "Reset", "Developer options"]],
 ];
 
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+
+// Ventana emergente: el diálogo nativo la centra y la barra de título permite moverla sin sacarla de la pantalla.
 export function Settings({ page, setPage, back, children }: { page: SettingsPage; setPage: (p: SettingsPage) => void; back: () => void; children: ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    dialog.current?.showModal();
+    const recenter = () => { dialog.current!.style.translate = ""; };
+    addEventListener("resize", recenter);
+    return () => removeEventListener("resize", recenter);
+  }, []);
+
+  function drag(down: PointerEvent<HTMLElement>) {
+    if (down.button !== 0 || (down.target as Element).closest("button")) return;
+    const bar = down.currentTarget, box = dialog.current!, rect = box.getBoundingClientRect();
+    const [x = 0, y = x] = box.style.translate.split(" ").filter(Boolean).map(parseFloat);
+    bar.setPointerCapture(down.pointerId);
+    bar.onpointermove = (move) => {
+      box.style.translate = `${x + clamp(move.clientX - down.clientX, -rect.left, innerWidth - rect.right)}px ${y + clamp(move.clientY - down.clientY, -rect.top, innerHeight - rect.bottom)}px`;
+    };
+    bar.onlostpointercapture = () => { bar.onpointermove = null; };
+  }
+
   return (
-    <div className="app-shell settings-shell">
-      <aside className="settings-nav">
-        <div style={{ padding: 12, borderBottom: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 10 }}>
-          <a href="#" className="nav-row" style={{ padding: "0 6px", color: "var(--text-primary)" }} onClick={(e) => { e.preventDefault(); back(); }}>
-            <span className="nav-icon-col"><Icon name="arrow-left" /></span>
-            <span style={{ fontSize: 14, fontWeight: 600 }}>{t("Settings")}</span>
-          </a>
-        </div>
-        <nav aria-label={t("Settings sections")} className="scroll-area" style={{ padding: "12px 8px", display: "flex", flexDirection: "column", gap: 2 }}>
-          {SECTIONS.map(([section, pages]) => (
-            <Fragment key={section}>
-              <div className="settings-group">{t(section)}</div>
-              {pages.map((p) => (
-                <a key={p} href="#" className={`nav-row${page === p ? " is-active" : ""}`} aria-current={page === p ? "page" : undefined}
-                  onClick={(e) => { e.preventDefault(); setPage(p); }}>{t(p)}</a>
-              ))}
-            </Fragment>
-          ))}
-        </nav>
-      </aside>
-
-      <header className="settings-topbar">
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <button type="button" className="btn btn-ghost btn-icon" aria-label={t("Back to workspace")} onClick={back}><Icon name="arrow-left" /></button>
-          <span style={{ fontSize: 14, fontWeight: 600 }}>{t("Settings")}</span>
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <label htmlFor="sec-select" style={{ fontSize: 12, color: "var(--text-muted)" }}>{t("Section")}</label>
-          <select id="sec-select" className="select-menu" value={page} onChange={(e) => setPage(e.target.value)}>
-            {SECTIONS.flatMap(([section, pages]) => pages.map((p) => <option key={p} value={p}>{`${t(section)} · ${t(p)}`}</option>))}
-          </select>
-        </div>
+    // Los diálogos anidados (p. ej. ver una skill) también emiten close: solo cuenta el propio.
+    <dialog ref={dialog} className="dialog settings-dialog" aria-labelledby="dlg-settings" onClose={(e) => { if (e.target === e.currentTarget) back(); }}>
+      <header className="dialog-head settings-titlebar" onPointerDown={drag}>
+        <span id="dlg-settings" style={{ fontSize: 14, fontWeight: 600 }}>{t("Settings")}</span>
+        <button type="button" className="btn btn-ghost btn-icon" aria-label={t("Back to workspace")} onClick={back}><Icon name="x" /></button>
       </header>
-
-      <main className="main-col">
-        <div className="scroll-area" style={{ padding: "32px 40px" }}>{children}</div>
-      </main>
-    </div>
+      <div className="settings-window-body">
+        <aside className="settings-nav">
+          <nav aria-label={t("Settings sections")} className="scroll-area" style={{ padding: "12px 8px", display: "flex", flexDirection: "column", gap: 2 }}>
+            {SECTIONS.map(([section, pages]) => (
+              <Fragment key={section}>
+                <div className="settings-group">{t(section)}</div>
+                {pages.map((p) => (
+                  <a key={p} href="#" className={`nav-row${page === p ? " is-active" : ""}`} aria-current={page === p ? "page" : undefined}
+                    onClick={(e) => { e.preventDefault(); setPage(p); }}>{t(p)}</a>
+                ))}
+              </Fragment>
+            ))}
+          </nav>
+        </aside>
+        <main className="scroll-area" style={{ flex: 1, minWidth: 0, padding: "24px 32px" }}>{children}</main>
+      </div>
+      <Toasts />
+    </dialog>
   );
 }

@@ -35,6 +35,10 @@ export default function App() {
   const prefs = usePrefs();
   const [splash, setSplash] = useState(() => { const p = loadPrefs(); return p.launchAnimation && !p.reduceMotion; });
   const [nav, setNav] = useState<NavTarget>("chat");
+  // Settings es una ventana emergente: detrás sigue la vista desde la que se abrió.
+  const under = useRef<NavTarget>("chat");
+  if (nav !== "settings") under.current = nav;
+  const view = under.current;
   const [settingsPage, setSettingsPage] = useState("Connections");
   const [mode, setMode] = useState<"chat" | "editor">(() => (loadPrefs().startMode === "editor" && loadPrefs().openLast && loadCurrent() ? "editor" : "chat"));
   const [editorOpened, setEditorOpened] = useState(() => loadPrefs().startMode === "editor");
@@ -153,9 +157,10 @@ export default function App() {
   };
   const pickFolder = async () => { const dir = await openDialog({ directory: true, title: t("Open a project"), defaultPath: loadPrefs().projectsFolder || undefined }); if (typeof dir === "string") use(dir); };
   const go = (t: NavTarget) => {
-    setTaskBoard(false);
+    if (t === "settings") { setNav(t); return; }
     if (t === "integrations") { setSettingsPage("Graph"); setNav("settings"); return; }
     if (t === "board") { setNav("chat"); setTaskBoard(true); return; }
+    setTaskBoard(false);
     if (t === "chat") setMode("chat");
     setNav(t);
   };
@@ -186,8 +191,8 @@ export default function App() {
 
   if (splash) return <Splash onDone={() => setSplash(false)} />;
 
-  const placeholder = nav === "workspaces" || nav === "agents";
-  const showingEditor = nav === "chat" && mode === "editor" && !taskBoard;
+  const placeholder = view === "workspaces" || view === "agents";
+  const showingEditor = view === "chat" && mode === "editor" && !taskBoard;
   const onTrust = (reviewed: ProjectConfig) => {
     if (project) {
       setTrusted(trustProject(project.path, reviewed.fingerprint));
@@ -221,7 +226,7 @@ export default function App() {
   return (
     <>
       {nav === "settings" && (
-      <Settings page={settingsPage} setPage={setSettingsPage} back={() => setNav("chat")}>
+      <Settings page={settingsPage} setPage={setSettingsPage} back={() => setNav(view)}>
         {settingsPage === "Connections" ? <Connections providers={providers} user={user} rescan={rescan} signIn={() => setSettingsPage("Sign-in methods")} />
           : settingsPage === "Appearance" ? <Appearance />
           : settingsPage === "Rules" ? <SharedRules key={projectPath} project={projectPath} exists={hasRules} content={fileText(sharedRulesPath)} edit={(imported) => editShared(sharedRulesPath, openRules, imported)} />
@@ -234,9 +239,9 @@ export default function App() {
           : page()}
       </Settings>
       )}
-    <div className="workspace-frame" hidden={nav === "settings"}>
+    <div className="workspace-frame">
     <div className="app-shell">
-      {!showingEditor && <Sidebar openSettings={openSettings} skillCount={skills.length + enabledSkills.length} servers={Array.isArray(servers) ? servers.length : undefined} connected={connected} active={taskBoard ? "board" : nav} go={go} user={prefs.profileName.trim() || user} project={project} recent={recent} openRecent={(p) => use(p.path)}
+      {!showingEditor && <Sidebar openSettings={openSettings} skillCount={skills.length + enabledSkills.length} servers={Array.isArray(servers) ? servers.length : undefined} connected={connected} active={taskBoard ? "board" : view} go={go} user={prefs.profileName.trim() || user} project={project} recent={recent} openRecent={(p) => use(p.path)}
         chats={recentChats.map(([key, item]) => ({ key, title: chatTitle(item), running: !!item.turnId }))} activeChat={chatKey} newChat={newChat} openChat={openChat} deleteChat={deleteChat}
         collapsed={collapsed} setCollapsed={setCollapsed} overlay={overlay} setOverlay={setOverlay} side={prefs.sidebar} />}
       <div className="main-col">
@@ -273,7 +278,7 @@ export default function App() {
                 ))}
               </div>
             )}
-            {nav === "chat" && !showingEditor && !taskBoard && project && (
+            {view === "chat" && !showingEditor && !taskBoard && project && (
               <>
                 <button ref={chatTerminalButton} type="button" className="btn btn-secondary btn-icon" aria-label={t("Terminal")} aria-pressed={chatTerminal} title={t("Terminal")}
                   onClick={() => setChatTerminal((open) => !open)}><Icon name="terminal" /></button>
@@ -285,9 +290,9 @@ export default function App() {
             )}
           </div>
         </header>
-        {nav === "agents" ? <Agents providers={providers} running={running} openChat={() => { setMode("chat"); setNav("chat"); }}
+        {view === "agents" ? <Agents providers={providers} running={running} openChat={() => { setMode("chat"); setNav("chat"); }}
             viewLogs={() => { setSettingsPage("Logs"); setNav("settings"); }} configure={() => { setSettingsPage("Connections"); setNav("settings"); }} />
-          : nav === "workspaces" ? <NoProject title={t("Workspaces")} recent={recent} user={user} open={pickFolder} openRecent={(p) => use(p.path)} />
+          : view === "workspaces" ? <NoProject title={t("Workspaces")} recent={recent} user={user} open={pickFolder} openRecent={(p) => use(p.path)} />
           : taskBoard && project ? <TaskBoard key={project.path} project={project.path} tasks={projectTasks} chats={agents.chats} providers={providers}
             storageError={taskStorageError} composing={composing} setComposing={setComposing} reviewRequired={hasSharedConfig && trust !== "yes"} onTrust={onTrust}
             add={(prompt, provider) => {
@@ -300,7 +305,7 @@ export default function App() {
             }}
             stop={(task) => agents.stop(taskChatKey(task.id))}
             complete={(task) => setTasks((current) => current.map((item) => item.id === task.id && item.status === "review" ? { ...item, status: "done" } : item))} />
-          : nav === "settings" || showingEditor ? null
+          : showingEditor ? null
           : <div className="chat-workspace">
             <div className="chat-content">
               <Chat key={chatKey} project={project} recent={recent} user={user} providers={providers} open={pickFolder} openSettings={openSettings}
@@ -333,14 +338,14 @@ export default function App() {
         </div>}
       </div>
     </div>
-      {nav === "chat" && !taskBoard && <StatusBar key={projectPath} path={projectPath}
+      {view === "chat" && !taskBoard && <StatusBar key={projectPath} path={projectPath}
         locked={turnRunning || workspace.files.some((file) => file.text !== file.saved)}
         terminal={showingEditor ? panels.terminal : chatTerminal}
         toggleTerminal={() => showingEditor ? setPanels((p) => ({ ...p, terminal: !p.terminal })) : setChatTerminal((open) => !open)}
         active={Object.values(running).reduce((sum, count) => sum + count, 0)} connected={connected}
         openLogs={() => openSettings("Logs")} openAgents={() => go("agents")} openConnections={() => openSettings("Connections")} />}
     </div>
-      <Toasts />
+      {nav !== "settings" && <Toasts />}
       {agents.doctor && <dialog className="dialog" aria-label={t("Claude Code doctor")} style={{ width: "90vw", maxWidth: 900 }}
         ref={(node) => { if (node && !node.open) node.showModal(); }} onClose={agents.closeDoctor}>
         <div className="terminal-panel" style={{ height: "70vh" }}>

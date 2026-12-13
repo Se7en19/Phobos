@@ -28,12 +28,10 @@ html, body { overflow: clip; }
 .terminal-screen > .xterm { height: 100%; }
 .terminal-screen .xterm .xterm-viewport { background-color: var(--bg); }
 
-.rail, .settings-topbar { display: none; }
+.rail { display: none; }
 @media (max-width: 1180px) {
-  .sidebar, .settings-nav { display: none; }
+  .sidebar { display: none; }
   .rail { display: flex; }
-  .settings-shell { flex-direction: column; }
-  .settings-topbar { display: flex; }
 }
 
 /* Menú Manage: popover nativo anclado a su botón (anchor positioning; respaldo por JS en Menu.tsx). */
@@ -87,6 +85,12 @@ dialog.dialog .dialog-body { overflow: auto; min-height: 0; }
 dialog.dialog::backdrop { background: rgba(11, 13, 17, 0.72); }
 [data-theme="light"] dialog.dialog::backdrop { background: rgba(20, 24, 32, 0.36); }
 
+/* Settings: ventana emergente centrada, menor que la principal (mínimo 960×600). */
+dialog.settings-dialog { width: min(960px, calc(100vw - 96px)); max-width: none; height: min(680px, calc(100vh - 80px)); max-height: none; }
+.settings-titlebar { padding: 8px 12px 8px 16px; cursor: grab; user-select: none; touch-action: none; }
+.settings-titlebar:active { cursor: grabbing; }
+.settings-window-body { display: flex; flex: 1; min-height: 0; }
+.settings-window-body .settings-nav { height: auto; min-height: 0; }
 dialog.usage-dialog { width: min(440px, calc(100% - 32px)); }
 .usage-dialog .dialog-head { padding: 8px 12px 8px 16px; }
 .usage-dialog-body { display: grid; gap: 16px; }
@@ -135,7 +139,7 @@ dialog.usage-dialog { width: min(440px, calc(100% - 32px)); }
 .recent-chat-action:hover { background: var(--surface-highest); color: var(--text-primary); }
 .recent-chat :is(button, .menu-item):focus-visible, .recent-chats-heading button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
-.workspace-frame:not([hidden]) { display: flex; flex-direction: column; height: 100%; }
+.workspace-frame { display: flex; flex-direction: column; height: 100%; }
 .workspace-frame > .app-shell { height: auto; min-height: 0; flex: 1; }
 .workspace-frame :is(.main-col, .sidebar) { height: auto; }
 
