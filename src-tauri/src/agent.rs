@@ -295,7 +295,8 @@ fn build_provider_command_with_mcp(
             if let Some(dir) = images.first().and_then(|p| p.parent()) { cmd.arg(format!("--add-dir={}", dir.display())); }
         }
         ProviderId::Codex => {
-            cmd.args(["exec", "--json", "--skip-git-repo-check"]);
+            // Phobos is the only configuration: skip ~/.codex/config.toml and execpolicy rules (login still works).
+            cmd.args(["exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules"]);
             if access == AgentAccess::Auto {
                 // Codex mantiene workspace-write y revisa las solicitudes de acceso a .git y a la red.
                 cmd.arg("--approve-for-me");
@@ -354,6 +355,29 @@ fn read_only_workspace_command(cmd: Command, sandbox: &std::path::Path, project:
         else { protected.env_remove(key); }
     }
     protected
+}
+
+/// Phobos is Claude Code's only configuration once you log in to its own config folder
+/// (`CLAUDE_CONFIG_DIR=<data>/claude claude`, then /login): ~/.claude's CLAUDE.md, hooks,
+/// skills and plugins stay out (measured: ~23k input tokens a turn instead of 39k+). Chats
+/// started before keep resuming from ~/.claude.
+fn isolated_claude_home(dir: &std::path::Path, session_id: Option<&str>) -> bool {
+    dir.join(".credentials.json").is_file() && session_id.is_none_or(|id| {
+        id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') && std::fs::read_dir(dir.join("projects")).into_iter().flatten().flatten()
+            .any(|project| project.path().join(format!("{id}.jsonl")).is_file())
+    })
+}
+
+/// The isolated folder's user settings. Claude still finds ~/.claude/CLAUDE.md by walking up
+/// from the project, so exclude it, and let it read the skill catalog outside the project.
+fn prepare_claude_home(dir: &std::path::Path, home: &std::path::Path) -> std::io::Result<()> {
+    let path = dir.join("settings.json");
+    let mut settings = std::fs::read(&path).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .filter(Value::is_object).unwrap_or_else(|| serde_json::json!({}));
+    settings["claudeMdExcludes"] = serde_json::json!([format!("{}/.claude/**", home.display())]);
+    let skills = dir.with_file_name("skills");
+    settings["permissions"] = serde_json::json!({ "allow": [format!("Read(/{}/**)", skills.display())] });
+    std::fs::write(path, settings.to_string())
 }
 
 #[tauri::command]
@@ -449,6 +473,10 @@ pub async fn start_turn(
         Some((_, project)) => project.to_str().ok_or("Choose a project with a UTF-8 path")?.to_owned(),
         None => project_path.clone(),
     };
+    let claude_home = (provider == ProviderId::Claude).then(|| app.path().app_data_dir().ok()).flatten()
+        .map(|dir| dir.join("claude"))
+        .filter(|dir| isolated_claude_home(dir, session_id.as_deref())
+            && app.path().home_dir().is_ok_and(|home| prepare_claude_home(dir, &home).is_ok()));
     let skill_app = app.clone();
     let (mut cmd, acp_turn) = tauri::async_runtime::spawn_blocking(move || {
         let config = read_config(&path);
@@ -466,8 +494,12 @@ pub async fn start_turn(
             Some(name) => crate::personal_skills::apply(&skill_app, prompt, name, &query)?,
             None => apply_skill(prompt, &config, trusted, skill.as_deref(), &query)?,
         };
-        let prompt = apply_rules(prompt, &config, trusted, personal_rules.as_deref(), &query);
+        // A resumed session already carries the rules in its first message; resending them
+        // on every turn piles another copy into the history.
+        let prompt = if session_id.is_some() { prompt } else { apply_rules(prompt, &config, trusted, personal_rules.as_deref(), &query) };
         let (mut cmd, acp_servers) = build_provider_command_with_mcp(provider, bin, &path, &prompt, session_id.as_deref(), model.as_deref(), effort.as_deref(), access, trusted.then_some(&config), &images, personal_mcp, &query)?;
+        // A Phobos started from inside Claude Code would otherwise inherit its plugin folders.
+        if let Some(dir) = claude_home { cmd.env("CLAUDE_CONFIG_DIR", dir).env_remove("CLAUDE_CODE_PLUGIN_DIRS"); }
         if let Some((sandbox, project)) = workspace {
             return Ok((read_only_workspace_command(cmd, &sandbox, &project), None));
         }
@@ -736,6 +768,28 @@ pub fn stop_turn(turns: State<'_, Turns>, turn_id: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_home_needs_login_and_owns_resumed_sessions() {
+        let dir = std::env::temp_dir().join(format!("phobos-claude-home-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("projects/p")).unwrap();
+        assert!(!isolated_claude_home(&dir, None));
+        std::fs::write(dir.join(".credentials.json"), "{}").unwrap();
+        std::fs::write(dir.join("projects/p/abc-1.jsonl"), "").unwrap();
+        assert!(isolated_claude_home(&dir, None));
+        assert!(isolated_claude_home(&dir, Some("abc-1")));
+        assert!(!isolated_claude_home(&dir, Some("old-session")));
+        assert!(!isolated_claude_home(&dir, Some("../p/abc-1")));
+        std::fs::write(dir.join("settings.json"), r#"{"theme":"auto"}"#).unwrap();
+        prepare_claude_home(&dir, std::path::Path::new("/home/u")).unwrap();
+        let settings: Value = serde_json::from_slice(&std::fs::read(dir.join("settings.json")).unwrap()).unwrap();
+        assert_eq!(settings["theme"], "auto");
+        assert_eq!(settings["claudeMdExcludes"][0], "/home/u/.claude/**");
+        let read = settings["permissions"]["allow"][0].as_str().unwrap();
+        assert!(read.starts_with("Read(//") && read.ends_with("/skills/**)"), "{read}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn provider_streams_map_to_the_same_events() {
