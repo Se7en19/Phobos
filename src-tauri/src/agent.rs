@@ -297,6 +297,8 @@ fn build_provider_command_with_mcp(
         ProviderId::Codex => {
             // Phobos is the only configuration: skip ~/.codex/config.toml and execpolicy rules (login still works).
             cmd.args(["exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules"]);
+            // ~/.agents/skills follows $HOME, not CODEX_HOME, so turn the skill list off.
+            cmd.args(["--config", "skills.include_instructions=false"]);
             if access == AgentAccess::Auto {
                 // Codex mantiene workspace-write y revisa las solicitudes de acceso a .git y a la red.
                 cmd.arg("--approve-for-me");
@@ -312,7 +314,8 @@ fn build_provider_command_with_mcp(
             cmd.args(["--", prompt]);
         }
         ProviderId::Command => {
-            cmd.args(["--safe-mode", "--skip-onboarding", "--no-auto-update"]);
+            // --safe-mode only drops mods and plugins; --no-skills keeps the user's skills out too.
+            cmd.args(["--safe-mode", "--no-skills", "--skip-onboarding", "--no-auto-update"]);
             if access == AgentAccess::Edit {
                 acp_servers = mcp::acp(project_path, &servers)?;
                 cmd.arg("acp");
@@ -326,8 +329,8 @@ fn build_provider_command_with_mcp(
         ProviderId::Opencode => {
             mcp::configure(&mut cmd, provider, project_path, &servers);
             let agent = if access == AgentAccess::Edit { "build" } else { "plan" };
-            cmd.args(["run", "--standalone", "--format", "json", "--agent", agent])
-                .env("OPENCODE_DISABLE_PROJECT_CONFIG", "1");
+            crate::providers::isolate_opencode(&mut cmd);
+            cmd.args(["run", "--standalone", "--format", "json", "--agent", agent]);
             if let Some(model) = model { cmd.arg(format!("--model={model}")); }
             if let Some(id) = session_id { cmd.args(["--session", id]); }
             for image in images { cmd.arg("--file").arg(image); }
@@ -366,6 +369,20 @@ fn isolated_claude_home(dir: &std::path::Path, session_id: Option<&str>) -> bool
         id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') && std::fs::read_dir(dir.join("projects")).into_iter().flatten().flatten()
             .any(|project| project.path().join(format!("{id}.jsonl")).is_file())
     })
+}
+
+/// Whether the isolated Codex folder holds the session being resumed, stored as
+/// sessions/<year>/<month>/<day>/rollout-<date>-<id>.jsonl. Older chats stay in ~/.codex.
+fn codex_owns_session(dir: &std::path::Path, id: &str) -> bool {
+    let suffix = format!("-{id}.jsonl");
+    let mut folders = vec![dir.join("sessions")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) { folders.push(entry.path()); }
+            else if entry.file_name().to_string_lossy().ends_with(&suffix) { return true; }
+        }
+    }
+    false
 }
 
 /// The isolated folder's user settings. Claude still finds ~/.claude/CLAUDE.md by walking up
@@ -447,7 +464,7 @@ pub async fn start_turn(
         let version = tauri::async_runtime::spawn_blocking(move || {
             if let Some((sandbox, project)) = workspace {
                 let mut probe = Command::new(binary);
-                probe.env("OPENCODE_DISABLE_PROJECT_CONFIG", "1");
+                crate::providers::isolate_opencode(&mut probe);
                 crate::providers::command_version(read_only_workspace_command(probe, &sandbox, &project))
             } else {
                 crate::providers::run_version(&binary, Some(&path))
@@ -477,6 +494,8 @@ pub async fn start_turn(
         .map(|dir| dir.join("claude"))
         .filter(|dir| isolated_claude_home(dir, session_id.as_deref())
             && app.path().home_dir().is_ok_and(|home| prepare_claude_home(dir, &home).is_ok()));
+    let codex_home = (provider == ProviderId::Codex).then(crate::providers::isolated_codex_home).flatten()
+        .filter(|dir| session_id.as_deref().is_none_or(|id| codex_owns_session(dir, id)));
     let skill_app = app.clone();
     let (mut cmd, acp_turn) = tauri::async_runtime::spawn_blocking(move || {
         let config = read_config(&path);
@@ -500,6 +519,7 @@ pub async fn start_turn(
         let (mut cmd, acp_servers) = build_provider_command_with_mcp(provider, bin, &path, &prompt, session_id.as_deref(), model.as_deref(), effort.as_deref(), access, trusted.then_some(&config), &images, personal_mcp, &query)?;
         // A Phobos started from inside Claude Code would otherwise inherit its plugin folders.
         if let Some(dir) = claude_home { cmd.env("CLAUDE_CONFIG_DIR", dir).env_remove("CLAUDE_CODE_PLUGIN_DIRS"); }
+        if let Some(dir) = codex_home { cmd.env("CODEX_HOME", dir); }
         if let Some((sandbox, project)) = workspace {
             return Ok((read_only_workspace_command(cmd, &sandbox, &project), None));
         }
@@ -768,6 +788,25 @@ pub fn stop_turn(turns: State<'_, Turns>, turn_id: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn isolated_codex_only_resumes_its_own_sessions() {
+        let dir = std::env::temp_dir().join(format!("phobos-codex-home-{}", std::process::id()));
+        let day = dir.join("sessions/2026/12/12");
+        std::fs::create_dir_all(&day).unwrap();
+        std::fs::write(day.join("rollout-2026-12-12T10-00-00-abc-1.jsonl"), "").unwrap();
+        assert!(codex_owns_session(&dir, "abc-1"));
+        assert!(!codex_owns_session(&dir, "old-session"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn providers_launch_without_user_skills_or_config() {
+        let build = |provider| build_provider_command(provider, "cli".into(), "/project", "Review", None, None, None, AgentAccess::Edit, None, &[]).unwrap();
+        assert!(build(ProviderId::Codex).get_args().any(|arg| arg == "skills.include_instructions=false"));
+        assert!(build(ProviderId::Command).get_args().any(|arg| arg == "--no-skills"));
+        assert!(build(ProviderId::Opencode).get_envs().any(|(key, value)| key == "OPENCODE_DISABLE_CLAUDE_CODE" && value.is_some_and(|value| value == "1")));
+    }
 
     #[test]
     fn claude_home_needs_login_and_owns_resumed_sessions() {

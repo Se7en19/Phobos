@@ -22,6 +22,10 @@ pub fn run() {
         .manage(agent::Turns::default())
         .manage(std::sync::Arc::new(terminal::Terminals::default()))
         .manage(graph::GraphTasks::default())
+        .setup(|app| {
+            providers::set_data_dir(app.path().app_data_dir()?);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             providers::detect_providers,
             attachments::save_image,

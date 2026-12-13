@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{mpsc, OnceLock};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -62,6 +62,38 @@ impl ProviderId {
         matches!((parts.next(), parts.next(), parts.next()),
             (Some(Ok(2)), Some(Ok(minor)), Some(Ok(patch))) if (minor, patch) >= (5, 1))
     }
+}
+
+static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Phobos's app data folder, set once at startup; the CLIs' own config folders live in it.
+pub fn set_data_dir(dir: PathBuf) {
+    let _ = DATA_DIR.set(dir);
+}
+
+/// Phobos's Codex folder, used once you log in to it (`CODEX_HOME=<data>/codex codex login`):
+/// ~/.codex's AGENTS.md, skills, hooks and plugins stay out.
+pub fn isolated_codex_home() -> Option<PathBuf> {
+    Some(DATA_DIR.get()?.join("codex")).filter(|dir| dir.join("auth.json").is_file())
+}
+
+/// Phobos is OpenCode's only configuration: its own config folder, no CLAUDE.md and no skills from
+/// ~/.agents or ~/.claude. Credentials live in OpenCode's data folder, so your login still works.
+pub fn isolate_opencode(cmd: &mut Command) {
+    cmd.env("OPENCODE_DISABLE_PROJECT_CONFIG", "1").env("OPENCODE_DISABLE_CLAUDE_CODE", "1");
+    if let Some(dir) = DATA_DIR.get().map(|dir| dir.join("opencode")) {
+        if prepare_opencode_dir(&dir).is_ok() { cmd.env("OPENCODE_CONFIG_DIR", dir); }
+    }
+}
+
+/// OpenCode has no switch for ~/.agents/skills, so deny the skill action. Other keys you add stay.
+fn prepare_opencode_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join("opencode.json");
+    let mut settings = std::fs::read(&path).ok().and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .filter(serde_json::Value::is_object).unwrap_or_else(|| serde_json::json!({}));
+    settings["permissions"] = serde_json::json!([{ "action": "skill", "resource": "*", "effect": "deny" }]);
+    std::fs::write(path, settings.to_string())
 }
 
 const VERSION_TIMEOUT: Duration = Duration::from_secs(20);
@@ -175,8 +207,10 @@ pub fn parse_codex_models(json: &str) -> Vec<ModelOption> {
 }
 
 fn codex_models() -> Vec<ModelOption> {
-    std::env::var_os("HOME")
-        .and_then(|home| std::fs::read_to_string(PathBuf::from(home).join(".codex/models_cache.json")).ok())
+    let global = std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".codex"));
+    // A freshly logged in isolated folder has no cache until its first turn.
+    [isolated_codex_home(), global].into_iter().flatten()
+        .find_map(|dir| std::fs::read_to_string(dir.join("models_cache.json")).ok())
         .map(|json| parse_codex_models(&json)).unwrap_or_default()
 }
 
@@ -202,7 +236,9 @@ pub async fn list_models() -> Vec<ModelOption> {
         all.extend(codex_models());
         if let Some(bin) = ProviderId::Opencode.binary() {
             let (tx, rx) = mpsc::channel();
-            std::thread::spawn(move || { let _ = tx.send(Command::new(bin).arg("models").stdin(Stdio::null()).output()); });
+            let mut models = Command::new(bin);
+            isolate_opencode(&mut models);
+            std::thread::spawn(move || { let _ = tx.send(models.arg("models").stdin(Stdio::null()).output()); });
             if let Some(out) = rx.recv_timeout(Duration::from_secs(5)).ok().and_then(|r| r.ok()).filter(|o| o.status.success()) {
                 all.extend(parse_opencode_models(&String::from_utf8_lossy(&out.stdout)));
             }

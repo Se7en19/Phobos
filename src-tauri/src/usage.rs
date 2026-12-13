@@ -19,6 +19,8 @@ fn codex_usage() -> Result<Value, String> {
     let bin = ProviderId::Codex.binary().ok_or("Codex is not installed")?;
     let mut command = Command::new(bin);
     command.args(["app-server", "--listen", "stdio://"]);
+    // Quota of the account that runs the turns.
+    if let Some(dir) = crate::providers::isolated_codex_home() { command.env("CODEX_HOME", dir); }
     usage_response(command, |input, output, deadline| {
         for (id, request) in [
             (1, json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"phobos","version":"0.1.0"}}})),
