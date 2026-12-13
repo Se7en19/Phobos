@@ -6,20 +6,25 @@ export type AgentEvent =
   | { kind: "session"; session_id: string }
   | { kind: "text"; text: string }
   | { kind: "thought"; text: string }
-  | { kind: "tool"; name: string; summary: string }
+  | { kind: "tool"; name: string; summary: string; id?: string; command?: string }
+  | { kind: "tool_result"; id: string; output: string; failed: boolean }
+  | { kind: "steered"; id: string }
   | { kind: "done"; tokens?: number; ok: boolean; error: string | null; cost_usd: number | null; duration_ms: number | null };
 
-export type Tool = { name: string; summary: string; thought?: boolean };
+/** at: cuánto texto había cuando se llamó, para pintarla en su sitio. output vacío = sin salida. */
+export type Tool = { name: string; summary: string; thought?: boolean; id?: string; command?: string; output?: string; failed?: boolean; at?: number };
 export type Msg =
   /** text guarda los marcadores [ #n +k]; pasted, su contenido. files e images son rutas. */
   | { role: "user"; text: string; images?: string[]; files?: string[]; pasted?: Record<string, string> }
-  | { role: "assistant"; provider: ProviderId; text: string; tools: Tool[]; status: "streaming" | "done" | "error"; local?: "git"; error?: string; costUsd?: number; durationMs?: number };
+  | { role: "assistant"; provider: ProviderId; text: string; tools: Tool[]; status: "streaming" | "done" | "error"; local?: "git"; error?: string; costUsd?: number; durationMs?: number; ts?: number; /** Cortada porque el agente leyó otro mensaje: el turno sigue debajo. */ split?: boolean };
 
 /** shown: lo que el chat muestra del turno (texto con marcadores y archivos), no lo que recibe el CLI. */
 export type Shown = { text: string; files: string[]; pasted: Record<string, string> };
 export type TurnRequest = { provider: ProviderId; prompt: string; shown?: Shown; model?: string; modelBeforeAuto?: string; effort?: string; images?: string[]; planPath?: string; skill?: string };
 export type FollowUp = { id: string; request: TurnRequest; access: AgentAccess; trustedFingerprint?: string };
-export type ChatState = { messages: Msg[]; sessionId?: string; turnId?: string; lastTurn?: TurnRequest; projectPath?: string; updatedAt?: number; followUps?: FollowUp[]; followUpsPaused?: boolean };
+export type ChatState = { messages: Msg[]; sessionId?: string; turnId?: string; lastTurn?: TurnRequest; projectPath?: string; updatedAt?: number; followUps?: FollowUp[]; followUpsPaused?: boolean;
+  /** Enviados al turno en curso y aún sin leer por el agente. */
+  steers?: FollowUp[] };
 export const emptyChat: ChatState = { messages: [] };
 
 export function publishingGit(chat: ChatState) {
@@ -56,7 +61,7 @@ export function preservesPastedMarkers(before: string, after: string, pasted: Re
   });
 }
 
-const userMsg = ({ prompt, shown, images }: TurnRequest): Msg => {
+export const userMsg = ({ prompt, shown, images }: TurnRequest): Msg => {
   const pasted = shown && Object.fromEntries(Object.entries(shown.pasted).filter(([marker]) => shown.text.includes(marker)));
   return {
     role: "user", text: shown?.text ?? prompt,
@@ -84,14 +89,65 @@ export function startTurn(s: ChatState, request: TurnRequest, turnId: string, lo
   };
 }
 
+/** Nombre con el que una skill se llama desde el prompt: `/nombre`. */
+export const skillLabel = (skill: string) => skill.replace(/^personal:/, "");
+
+/** La primera skill nombrada como `/nombre` en el texto, al inicio o entre palabras. */
+export function mentionedSkill(text: string, skills: string[]) {
+  for (const [, name] of text.matchAll(/(?<=^|\s)\/([^\s/]+)(?=\s|$)/g)) {
+    const skill = skills.find((item) => skillLabel(item) === name);
+    if (skill) return skill;
+  }
+}
+
+/** El turno en curso puede leer este mensaje: Claude Code, y nada que el núcleo tenga que preparar aparte. */
+export function canSteer(chat: ChatState, request: TurnRequest) {
+  return !!chat.turnId && request.provider === "claude" && chat.lastTurn?.provider === "claude"
+    && !request.skill && !request.planPath && !request.prompt.startsWith("/") && !chat.followUps?.length;
+}
+
+/** Texto y herramientas en el orden en que ocurrieron. Sin `at` (chats antiguos), las herramientas van primero. */
+export function timeline(message: Extract<Msg, { role: "assistant" }>) {
+  const parts: ({ text: string } | { tool: Tool })[] = [];
+  let from = 0;
+  for (const tool of message.tools) {
+    const at = tool.at ?? 0;
+    if (at > from) { parts.push({ text: message.text.slice(from, at) }); from = at; }
+    parts.push({ tool });
+  }
+  if (message.text.length > from) parts.push({ text: message.text.slice(from) });
+  return parts;
+}
+
+// El agente leyó un mensaje enviado a medio turno: lo anterior queda cerrado y la respuesta sigue debajo.
+function steered(s: ChatState, id: string): ChatState {
+  const item = s.steers?.find((steer) => steer.id === id);
+  const last = s.messages.at(-1);
+  if (!item || last?.role !== "assistant") return s;
+  const before: Msg[] = last.text || last.tools.length ? [{ ...last, status: "done", split: true }] : [];
+  return {
+    ...s, steers: s.steers!.filter((steer) => steer !== item),
+    messages: [...s.messages.slice(0, -1), ...before, userMsg(item.request), { role: "assistant", provider: last.provider, text: "", tools: [], status: "streaming" }],
+  };
+}
+
 export function applyEvent(s: ChatState, ev: AgentEvent): ChatState {
   const last = s.messages[s.messages.length - 1];
   if (!last || last.role !== "assistant" || last.status !== "streaming") return s;
   if (ev.kind === "session") return { ...s, sessionId: ev.session_id };
+  if (ev.kind === "steered") return steered(s, ev.id);
+  if (ev.kind === "tool_result") {
+    // Desde el final: los ids de Codex se repiten entre turnos.
+    const at = s.messages.map((m) => m.role === "assistant" && m.tools.some((tool) => tool.id === ev.id)).lastIndexOf(true);
+    const found = s.messages[at];
+    if (found?.role !== "assistant") return s;
+    const tools = found.tools.map((tool) => (tool.id === ev.id ? { ...tool, output: ev.output, failed: ev.failed || undefined } : tool));
+    return { ...s, messages: s.messages.map((m, i) => (i === at ? { ...found, tools } : m)) };
+  }
   let next: Msg;
   if (ev.kind === "text") next = { ...last, text: last.text + ev.text };
-  else if (ev.kind === "thought") next = { ...last, tools: [...last.tools, { name: "Thought", summary: ev.text, thought: true }] };
-  else if (ev.kind === "tool") next = { ...last, tools: [...last.tools, { name: ev.name, summary: ev.summary }] };
+  else if (ev.kind === "thought") next = { ...last, tools: [...last.tools, { name: "Thought", summary: ev.text, thought: true, at: last.text.length }] };
+  else if (ev.kind === "tool") next = { ...last, tools: [...last.tools, { name: ev.name, summary: ev.summary, id: ev.id, command: ev.command, at: last.text.length }] };
   else
     next = {
       ...last,
@@ -99,11 +155,17 @@ export function applyEvent(s: ChatState, ev: AgentEvent): ChatState {
       error: ev.error ?? undefined,
       costUsd: ev.cost_usd ?? undefined,
       durationMs: ev.duration_ms ?? undefined,
+      ts: Date.now(),
     };
   const done = ev.kind === "done";
+  // Lo que el agente no llegó a leer pasa a la cola, para que no se pierda.
+  const unread = done ? s.steers ?? [] : [];
+  const followUps = unread.length ? [...unread, ...(s.followUps ?? [])] : s.followUps;
   return {
     ...s, turnId: done ? undefined : s.turnId,
-    followUpsPaused: s.followUpsPaused || (done && !ev.ok && !!s.followUps?.length),
+    steers: done ? undefined : s.steers,
+    followUps,
+    followUpsPaused: s.followUpsPaused || (done && !ev.ok && !!followUps?.length),
     messages: [...s.messages.slice(0, -1), next],
   };
 }
@@ -158,7 +220,9 @@ export function restoreChats(raw: unknown): Record<string, ChatState> {
     const messages = c.messages.map((m): Msg => m.role === "assistant" && m.status === "streaming" ? { ...m, status: "error", error: t("Interrupted when Phobos closed") }
       // Chats de antes guardaban solo cuántas imágenes había, no sus rutas.
       : m.role === "user" && m.images !== undefined && !Array.isArray(m.images) ? { ...m, images: undefined } : m);
-    const followUps = Array.isArray(c.followUps) ? c.followUps.flatMap((item) => {
+    // Los mensajes que iban a un turno interrumpido vuelven a la cola.
+    const queued = [...(Array.isArray(c.steers) ? c.steers : []), ...(Array.isArray(c.followUps) ? c.followUps : [])];
+    const followUps = queued.length || Array.isArray(c.followUps) ? queued.flatMap((item) => {
       if (!item || typeof item.id !== "string" || typeof item.request?.prompt !== "string" || !Object.hasOwn(providerNames, item.request.provider)) return [];
       const legacy = item as FollowUp & { autoEdit?: boolean };
       const access = item.access ?? (typeof legacy.autoEdit === "boolean" ? legacy.autoEdit ? "edit" : "standard" : undefined);
@@ -175,6 +239,7 @@ export const loadChats = () => {
 
 export function saveChats(chats: Record<string, ChatState>) {
   const keep = Object.entries(chats).filter(([key, c]) => !key.startsWith("task:") && c.messages.length)
-    .map(([key, c]) => [key, { ...c, turnId: undefined }]);
+    // La salida de las herramientas puede ser grande o llevar secretos: no se guarda.
+    .map(([key, c]) => [key, { ...c, turnId: undefined, messages: c.messages.map((m) => m.role === "assistant" ? { ...m, tools: m.tools.map(({ output: _, ...tool }) => tool) } : m) }]);
   try { localStorage.setItem(HISTORY, JSON.stringify(Object.fromEntries(keep))); return true; } catch { return false; }
 }

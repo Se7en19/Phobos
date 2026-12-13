@@ -7,8 +7,8 @@ import { greet } from "../state/greeting";
 import { Mark } from "../ui/Mark";
 import { providerColor, providerNames, type AgentAccess, type ProviderStatus } from "../ipc";
 import { timeAgo, tildePath, type Project } from "../state/projects";
-import type { Msg } from "../state/chat";
-import AIReasoning from "../components/ui/kokonut-ai-reasoning";
+import { timeline, userMsg, type Msg, type Tool } from "../state/chat";
+import { CopyButton } from "../ui/CopyButton";
 import StreamingMessage from "@/components/ui/streaming-message";
 import { UserMessage } from "./Attachments";
 
@@ -45,17 +45,57 @@ export function NoProject({ recent, user, open, openRecent, title = t("No projec
 
 const fmtSecs = (ms?: number) => (ms === undefined ? "" : t("{0}s", (ms / 1000).toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })));
 
-function Assistant({ m, onRetry }: { m: Extract<Msg, { role: "assistant" }>; onRetry?: () => void }) {
+function ToolRow({ tool, running }: { tool: Tool; running: boolean }) {
+  if (tool.thought) return (
+    <details className="tool-thought">
+      <summary>{t("Thinking")}<Icon name="chevron-right" size={14} /></summary>
+      <p>{tool.summary}</p>
+    </details>
+  );
+  // La salida solo se enseña de comandos; de las demás herramientas, solo si fallan.
+  const output = tool.command || tool.failed ? tool.output : undefined;
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span className="provider-chip">{m.local === "git" ? "Phobos Git" : <><span className="dot-6" style={{ background: providerColor(m.provider) }} /><span>{providerNames[m.provider]}</span></>}</span>
-        </div>
-        {m.durationMs !== undefined && <span className="tabular-nums" style={{ fontSize: 12, color: "var(--text-muted)" }}>{fmtSecs(m.durationMs)}</span>}
+    <div className="tool" data-state={tool.failed ? "failed" : running ? "running" : "done"}>
+      <div className="tool-head">
+        <b>{tool.name}</b><span title={tool.summary}>{tool.summary}</span>
+        {tool.command && tool.output === "" && <small>{t("No output")}</small>}
       </div>
-      {(m.status === "streaming" || m.tools.length > 0) && <AIReasoning activity className="max-w-none" steps={m.tools.map((tool, i) => ({ id: String(i), kind: tool.thought ? "thought" : "tool", text: tool.thought ? tool.summary : `${tool.name}${tool.summary ? `: ${tool.summary}` : ""}` }))} streaming={m.status === "streaming"} seconds={m.durationMs === undefined ? undefined : m.durationMs / 1000} />}
-      {(m.text || m.status === "streaming") && <StreamingMessage content={m.text} streaming={m.status === "streaming"} />}
+      {(tool.command || output) && (
+        <pre className="tool-io" tabIndex={0}>
+          {tool.command && <code><span aria-hidden="true">$ </span>{tool.command}</code>}
+          {output && <samp>{output}</samp>}
+        </pre>
+      )}
+    </div>
+  );
+}
+
+function Working() {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <div className="working">
+      <span className="working-dots" aria-hidden="true"><i /><i /><i /></span>
+      <span role="status">{t("Working…")}</span>
+      {seconds > 0 && <span className="tabular-nums" aria-hidden="true">{t("{0}s", seconds)}</span>}
+    </div>
+  );
+}
+
+function Assistant({ m, onRetry }: { m: Extract<Msg, { role: "assistant" }>; onRetry?: () => void }) {
+  const { timeFormat } = usePrefs();
+  const streaming = m.status === "streaming";
+  const parts = timeline(m);
+  const answer = parts.flatMap((part) => ("text" in part ? [part.text.trim()] : [])).join("\n\n");
+  return (
+    <div className="turn">
+      {parts.map((part, i) => "text" in part
+        ? <StreamingMessage key={i} content={part.text} streaming={streaming && i === parts.length - 1} />
+        : <ToolRow key={i} tool={part.tool} running={streaming && part.tool.output === undefined && (!!part.tool.id || i === parts.length - 1)} />)}
+      {streaming && <Working />}
       {m.status === "error" && (
         <div className="banner banner-error" role="alert">
           <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
@@ -68,6 +108,14 @@ function Assistant({ m, onRetry }: { m: Extract<Msg, { role: "assistant" }>; onR
           {onRetry && <button type="button" className="btn btn-primary" style={{ height: 28, padding: "0 10px", flexShrink: 0 }} onClick={onRetry}>{t("Retry")}</button>}
         </div>
       )}
+      {!streaming && !m.split && (
+        <footer className="turn-foot">
+          {answer && <CopyButton text={answer} label={t("Copy response")} />}
+          <span className="provider-chip">{m.local === "git" ? "Phobos Git" : <><span className="dot-6" style={{ background: providerColor(m.provider) }} /><span>{providerNames[m.provider]}</span></>}</span>
+          {m.durationMs !== undefined && <span className="tabular-nums">{fmtSecs(m.durationMs)}</span>}
+          {m.ts !== undefined && <time className="tabular-nums" dateTime={new Date(m.ts).toISOString()}>{new Date(m.ts).toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit", hour12: timeFormat === "system" ? undefined : timeFormat === "12h" })}</time>}
+        </footer>
+      )}
     </div>
   );
 }
@@ -75,8 +123,10 @@ function Assistant({ m, onRetry }: { m: Extract<Msg, { role: "assistant" }>; onR
 function Conversation({ agent, access }: { agent: Agent; access: AgentAccess }) {
   const end = useRef<HTMLDivElement>(null);
   const n = agent.chat.messages.length;
-  const lastLen = (agent.chat.messages[n - 1] as { text?: string } | undefined)?.text?.length;
-  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [n, lastLen]);
+  const last = agent.chat.messages[n - 1];
+  const progress = last?.role === "assistant" ? `${last.text.length}:${last.tools.length}:${last.tools.filter((tool) => tool.output !== undefined).length}` : "";
+  const pending = agent.chat.steers?.length;
+  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [n, progress, pending]);
   return (
     <main className="scroll-area" style={{ padding: 24 }}>
       <div className="chat-col" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
@@ -87,6 +137,12 @@ function Conversation({ agent, access }: { agent: Agent; access: AgentAccess }) 
             <Assistant key={i} m={m} onRetry={i === n - 1 && !m.local ? () => agent.retry(access) : undefined} />
           ),
         )}
+        {agent.chat.steers?.map((steer) => (
+          <div key={steer.id} className="pending-steer">
+            <UserMessage message={userMsg(steer.request) as Extract<Msg, { role: "user" }>} />
+            <small>{t("Sent. Claude reads it at its next step.")}</small>
+          </div>
+        ))}
         <div ref={end} />
       </div>
     </main>

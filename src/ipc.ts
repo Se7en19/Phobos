@@ -43,6 +43,8 @@ export const startTurn = (a: { turnId: string; projectPath: string; provider: Pr
 export const readImage = (path: string) => invoke<ArrayBuffer>("read_image", { path });
 export const openPdf = (path: string) => invoke<void>("open_pdf", { path });
 export const saveImage = async (blob: Blob) => invoke<string>("save_image", new Uint8Array(await blob.arrayBuffer()));
+export const steerTurn = (turnId: string, messageId: string, prompt: string, images?: string[]) =>
+  invoke<void>("steer_turn", { turnId, messageId, prompt, images });
 export const stopTurn = (turnId: string) => invoke<void>("stop_turn", { turnId });
 export type ConfigFile = { file: string; content: string };
 export type ProjectConfig = { files: ConfigFile[]; fingerprint: string; problem: string | null };

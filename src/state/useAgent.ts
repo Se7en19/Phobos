@@ -1,8 +1,8 @@
 import { t, translateError } from "@/state/i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { startTurn as ipcStart, stopTurn, gitCommitPush } from "../ipc";
-import { applyEvent, emptyChat, loadChats, saveChats, startTurn, turnInput, nextFollowUp, type AgentEvent, type ChatState, type TurnRequest } from "./chat";
+import { startTurn as ipcStart, stopTurn, steerTurn, gitCommitPush } from "../ipc";
+import { applyEvent, emptyChat, loadChats, saveChats, startTurn, turnInput, nextFollowUp, canSteer, type AgentEvent, type ChatState, type TurnRequest } from "./chat";
 import { graphAfterTurn } from "./projects";
 import { taskChatKey } from "./tasks";
 import { debug, log } from "./log";
@@ -64,6 +64,23 @@ export function useAgent() {
     const git = gitPublishRequest(local);
     if (git && [...turns.current.values()].some((turn) => turn.path === path)) {
       toast(t("Wait for the active project turn to finish before running Git."), "error");
+      return;
+    }
+    const live = !taskId && !retry && !followUpId && !git && canSteer(chat, request)
+      ? [...turns.current].find(([, turn]) => turn.key === key && turn.provider === "claude" && !turn.stopped) : undefined;
+    if (live) {
+      const item = { id: crypto.randomUUID(), request, access, trustedFingerprint };
+      setChats((current) => current[key] ? { ...current, [key]: { ...current[key], steers: [...(current[key].steers ?? []), item] } } : current);
+      try {
+        await steerTurn(live[0], item.id, request.prompt, request.images);
+      } catch {
+        // El turno ya estaba terminando: espera en la cola.
+        setChats((current) => {
+          const previous = current[key];
+          if (!previous?.steers?.some((steer) => steer.id === item.id)) return current;
+          return { ...current, [key]: { ...previous, steers: previous.steers.filter((steer) => steer.id !== item.id), followUps: [...(previous.followUps ?? []), item] } };
+        });
+      }
       return;
     }
     const running = !!chat.turnId || [...turns.current.values()].some((turn) => turn.key === key);

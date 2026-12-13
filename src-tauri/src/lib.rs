@@ -2,6 +2,7 @@ mod agent;
 mod context;
 mod command_acp;
 mod attachments;
+mod claude_input;
 mod checkpoint;
 mod editor;
 mod graph;
@@ -41,6 +42,7 @@ pub fn run() {
             providers::app_info,
             providers::open_app_folder,
             agent::start_turn,
+            agent::steer_turn,
             agent::stop_turn,
             agent::project_config,
             mcp::validate_personal_mcp,

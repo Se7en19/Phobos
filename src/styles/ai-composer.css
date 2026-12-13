@@ -24,7 +24,7 @@
   transition: width .28s cubic-bezier(.22,1,.36,1), background-color .18s, border-color .18s, transform .12s;
 }
 .composer-controls :is(.tray-icon, .tray-meta):is(:hover, :has(+ :popover-open)):not(:disabled) { background: var(--surface-highest); }
-.composer-controls > .tray-meta { flex: none; color: var(--text-primary); background: var(--surface-high); border-color: var(--border-strong); }
+.composer-controls > .tray-meta { flex: none; }
 .composer-controls .tray-meta > svg { color: var(--text-muted); }
 .composer-controls .tray-icon { padding: 0 7px; overflow: hidden; width: 30px; flex: none; }
 .tray-icon span:last-child { opacity: 0; transform: translateX(-6px); transition: opacity .2s, transform .24s; }

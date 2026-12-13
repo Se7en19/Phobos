@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { applyEvent, chatTitle, emptyChat, expandPastedText, fullText, nextFollowUp, preservesPastedMarkers, projectChats, restoreChats, saveChats, startTurn, turnInput } from "./chat";
+import { applyEvent, chatTitle, emptyChat, expandPastedText, fullText, nextFollowUp, preservesPastedMarkers, projectChats, restoreChats, saveChats, startTurn, turnInput, canSteer, mentionedSkill, timeline } from "./chat";
 
 test("los chats antiguos y nuevos aparecen en su proyecto, sin mezclar tareas", () => {
   const old = startTurn(emptyChat, { provider: "codex", prompt: "  Chat anterior\ncon detalle  " }, "1");
@@ -41,7 +41,7 @@ test("un turno: texto en trozos, herramienta y cierre", () => {
   expect(s.sessionId).toBe("abc");
   expect(s.turnId).toBeUndefined();
   expect(a).toMatchObject({ role: "assistant", text: "Hola", status: "done", costUsd: 0.01, durationMs: 900 });
-  expect(a.role === "assistant" && a.tools).toEqual([{ name: "Bash", summary: "ls" }]);
+  expect(a.role === "assistant" && a.tools).toEqual([{ name: "Bash", summary: "ls", at: 2 }]);
 });
 
 test("conserva la actividad de razonamiento en orden con las herramientas", () => {
@@ -49,7 +49,7 @@ test("conserva la actividad de razonamiento en orden con las herramientas", () =
   s = applyEvent(s, { kind: "thought", text: "Revisar el archivo" });
   s = applyEvent(s, { kind: "tool", name: "Shell", summary: "rg foo" });
   const last = s.messages[1];
-  expect(last.role === "assistant" && last.tools).toEqual([{ name: "Thought", summary: "Revisar el archivo", thought: true }, { name: "Shell", summary: "rg foo" }]);
+  expect(last.role === "assistant" && last.tools).toEqual([{ name: "Thought", summary: "Revisar el archivo", thought: true, at: 0 }, { name: "Shell", summary: "rg foo", at: 0 }]);
 });
 
 test("error: marca el mensaje, y eventos tardíos no lo tocan", () => {
@@ -152,4 +152,45 @@ test("un traspaso no vuelve a expandir adjuntos antiguos ni arrastra otro chat",
   expect(next.history).not.toContain("contenido antiguo");
   expect(next.history).toContain("Project plan: plan.md");
   expect(next.history).not.toContain("Nota 0");
+});
+
+test("un mensaje a medio turno entra donde el agente lo lee y la respuesta sigue debajo", () => {
+  const request = { provider: "claude" as const, prompt: "cambia el color del botón" };
+  const more = { provider: "claude" as const, prompt: "y hazlo más grande" };
+  let s = startTurn(emptyChat, request, "t");
+  expect(canSteer(s, more)).toBe(true);
+  s = applyEvent(s, { kind: "text", text: "Voy." });
+  s = applyEvent(s, { kind: "tool", name: "Bash", summary: "Buscar", id: "a", command: "rg button" });
+  s = { ...s, steers: [{ id: "m", request: more, access: "edit" }] };
+  s = applyEvent(s, { kind: "steered", id: "desconocido" });
+  expect(s.messages).toHaveLength(2);
+  s = applyEvent(s, { kind: "tool_result", id: "a", output: "", failed: false });
+  s = applyEvent(s, { kind: "steered", id: "m" });
+  s = applyEvent(s, { kind: "text", text: "Hecho." });
+  s = applyEvent(s, { kind: "done", ok: true, error: null, cost_usd: null, duration_ms: 5 });
+  expect(s.messages.map((m) => m.text)).toEqual([request.prompt, "Voy.", more.prompt, "Hecho."]);
+  expect(s.messages[1]).toMatchObject({ status: "done", split: true, tools: [{ output: "" }] });
+  expect(s.steers).toBeUndefined();
+  const first = s.messages[1];
+  expect(first.role === "assistant" && timeline(first).map((part) => ("text" in part ? part.text : part.tool.name))).toEqual(["Voy.", "Bash"]);
+});
+
+test("lo que el agente no llegó a leer pasa a la cola, y no se dirige cuando no puede leerlo", () => {
+  const request = { provider: "claude" as const, prompt: "uno" };
+  const item = { id: "m", request: { provider: "claude" as const, prompt: "dos" }, access: "edit" as const };
+  const running = { ...startTurn(emptyChat, request, "t"), steers: [item] };
+  const failed = applyEvent(running, { kind: "done", ok: false, error: "Turn stopped", cost_usd: null, duration_ms: null });
+  expect(failed).toMatchObject({ steers: undefined, followUps: [item], followUpsPaused: true });
+  expect(restoreChats({ p: running }).p).toMatchObject({ followUps: [item], followUpsPaused: true });
+  expect(canSteer(failed, item.request)).toBe(false);
+  expect(canSteer(running, { provider: "codex", prompt: "x" })).toBe(false);
+  expect(canSteer(running, { provider: "claude", prompt: "/compact" })).toBe(false);
+  expect(canSteer(running, { provider: "claude", prompt: "usa /ponytail", skill: "ponytail" })).toBe(false);
+});
+
+test("una skill se llama con /nombre al inicio o a media frase, no dentro de una ruta", () => {
+  const skills = ["personal:security-review", "review-plan"];
+  expect(mentionedSkill("haz un /security-review por favor", skills)).toBe("personal:security-review");
+  expect(mentionedSkill("/review-plan", skills)).toBe("review-plan");
+  expect(mentionedSkill("mira /home/review-plan y /review-plans", skills)).toBeUndefined();
 });

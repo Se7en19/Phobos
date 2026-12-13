@@ -14,7 +14,7 @@ import { toast } from "../ui/toast";
 import { saveImage, searchFiles, providerNames, isReady, type ProjectConfig, type AgentAccess, type ProviderId, type ProviderStatus } from "../ipc";
 import { tildePath, type Project } from "../state/projects";
 import type { ChatState, TurnRequest } from "../state/chat";
-import { expandPastedText, preservesPastedMarkers, publishingGit } from "../state/chat";
+import { canSteer, expandPastedText, mentionedSkill, preservesPastedMarkers, publishingGit, skillLabel } from "../state/chat";
 import { gitPublishRequest } from "../state/git";
 
 export const chatProviders: ProviderId[] = ["claude", "codex", "opencode", "command"];
@@ -39,7 +39,6 @@ export function Composer({ project, recent, user, providers, agent, access, setA
   const [automatic, setAutomatic] = useState<boolean>();
   const [models, setModels] = useState<Partial<Record<ProviderId, string>>>({});
   const [planPath, setPlanPath] = useState("");
-  const [skill, setSkill] = useState("");
   const [cursor, setCursor] = useState(0);
   const [dismissed, setDismissed] = useState(false);
   const [activeOption, setActiveOption] = useState(0);
@@ -69,12 +68,15 @@ export function Composer({ project, recent, user, providers, agent, access, setA
   const publishing = publishingGit(agent.chat);
   const git = !files.length && !pasted.length && gitPublishRequest(text);
   const localCommand = !files.length && !pasted.length && ["/usage", "/doctor"].includes(text.trim());
+  const skill = mentionedSkill(text, agent.skills);
+  // Claude lee lo que se le mande a medio turno; el resto de los casos espera en la cola.
+  const steering = streaming && !git && !localCommand && canSteer(agent.chat, { provider, prompt: text.trim(), skill });
   const canSee = provider !== "command";
   const canSend = (ready || !!git || localCommand) && !(streaming && git) && text.trim().length > 0 && (canSee || !pasted.length);
   const before = text.slice(0, cursor);
-  const slash = before.match(/^\/(\S*)$/);
+  const slash = before.match(/(?:^|\s)\/([^\s/]*)$/);
   const mention = before.match(/(?:^|\s)@([^\s@]*)$/);
-  const trigger = !dismissed ? slash ? { kind: "slash" as const, query: slash[1], start: 0 } : mention ? { kind: "mention" as const, query: mention[1], start: cursor - mention[1].length - 1 } : null : null;
+  const trigger = !dismissed ? slash ? { kind: "slash" as const, query: slash[1], start: cursor - slash[1].length - 1 } : mention ? { kind: "mention" as const, query: mention[1], start: cursor - mention[1].length - 1 } : null : null;
   const query = trigger?.query ?? "";
   const kind = trigger?.kind;
   useEffect(() => {
@@ -92,19 +94,30 @@ export function Composer({ project, recent, user, providers, agent, access, setA
     { label: "/push", detail: t("Publish existing commits"), action: "/push" },
     { label: "/commit-push", detail: t("Commit and publish changes"), action: "/commit-push" },
     ...["Overview", "Appearance", "Connections", "Models & defaults", "Usage & limits", "Skills", "Plugins", "MCP servers", "Hooks", "Rules", "Project settings"].map((page) => ({ label: t(page), detail: t("Settings"), action: `settings:${page}` })),
-    ...agent.skills.map((name) => ({ label: `/${name.replace(/^personal:/, "")}`, detail: name.startsWith("personal:") ? t("Personal skill") : agent.trust === "yes" ? t("Project skill") : t("Trust project to use"), action: `skill:${name}` })),
-  ].filter((item) => `${item.label} ${item.detail}`.toLowerCase().includes(query.toLowerCase()));
-  const options = kind === "slash" ? commands : search.map((entry) => ({ label: entry.path, detail: entry.directory ? t("Folder") : t("File"), action: entry.path }));
+    ...agent.skills.map((name) => ({ label: `/${skillLabel(name)}`, detail: name.startsWith("personal:") ? t("Personal skill") : agent.trust === "yes" ? t("Project skill") : t("Trust project to use"), action: `skill:${name}` })),
+  ];
+  // Al inicio del prompt salen comandos y skills; a media frase, solo las skills que coinciden por nombre.
+  const matches = !trigger?.start
+    ? commands.filter((item) => `${item.label} ${item.detail}`.toLowerCase().includes(query.toLowerCase()))
+    : commands.filter((item) => item.action.startsWith("skill:") && item.label.toLowerCase().includes(query.toLowerCase()));
+  const options = kind === "slash" ? matches : search.map((entry) => ({ label: entry.path, detail: entry.directory ? t("Folder") : t("File"), action: entry.path }));
+  // Una ruta escrita a media frase ("cd /tmp") no abre un menú vacío.
+  const menu = trigger && !(kind === "slash" && trigger.start && !options.length);
+  useEffect(() => { document.getElementById(`composer-option-${activeOption}`)?.scrollIntoView({ block: "nearest" }); }, [activeOption]);
+
+  function openUsage(rest: string) {
+    setText(rest); setCursor(0); setDismissed(true);
+    agent.send({ provider, prompt: "/usage" }, access[provider]);
+  }
 
   function chooseOption(index: number) {
     const item = options[index];
     if (!item || !trigger) return;
     if (trigger.kind === "slash" && item.action.startsWith("settings:")) { setDismissed(true); openSettings(item.action.slice(9)); return; }
-    if (trigger.kind === "slash" && item.action.startsWith("skill:")) {
-      if (agent.trust !== "yes" && !item.action.startsWith("skill:personal:")) { setDismissed(true); setAskTrust(true); return; }
-      setSkill(item.action.slice(6));
-    }
-    const replacement = trigger.kind === "mention" ? `@${/\s/.test(item.action) ? `"${item.action}"` : item.action} ` : item.action.startsWith("/") ? item.action : "";
+    if (trigger.kind === "slash" && item.action.startsWith("skill:") && agent.trust !== "yes" && !item.action.startsWith("skill:personal:")) { setDismissed(true); setAskTrust(true); return; }
+    if (item.action === "/usage") return openUsage(text.slice(cursor).trimStart());
+    const replacement = trigger.kind === "mention" ? `@${/\s/.test(item.action) ? `"${item.action}"` : item.action} `
+      : item.action.startsWith("skill:") ? `${item.label} ` : item.action.startsWith("/") ? item.action : "";
     const next = text.slice(0, trigger.start) + replacement + text.slice(cursor);
     if (!preservesPastedMarkers(text, next, pastedText)) return;
     setText(next); setDismissed(true);
@@ -114,8 +127,7 @@ export function Composer({ project, recent, user, providers, agent, access, setA
   }
   // Solo se avisa cuando algo falla; con el proveedor listo no hay texto.
   const status = publishing ? t("Running Git…")
-    : streaming ? t("Streaming response…")
-    : git || localCommand ? ""
+    : streaming || git || localCommand ? ""
     : providers === null ? t("Checking providers…")
     : info?.binary && !info.chat_supported ? t("Chat requires OpenCode 2.5.1 or a newer 2.x release")
     : !canSee && pasted.length ? t("Choose a model that can read images or remove the images.")
@@ -160,12 +172,13 @@ export function Composer({ project, recent, user, providers, agent, access, setA
 
   function submit() {
     if (!canSend) return;
+    if (skill && !skill.startsWith("personal:") && agent.trust !== "yes") return setAskTrust(true);
     const expanded = expandPastedText(text, pastedText).trim();
     const refs = files.map((f) => rel(project, f)).map((r) => (/\s/.test(r) ? `"${r}"` : r)).map((r) => (claude ? `@${r}` : r)).join(" ");
-    agent.send({ provider, prompt: refs ? `${refs}\n\n${expanded}` : expanded, model: auto ? undefined : model.trim() || undefined, modelBeforeAuto: auto ? model : undefined, effort: auto ? undefined : effort, shown: { text: text.trim(), files, pasted: pastedText }, images: canSee && pasted.length ? pasted.map((x) => x.path) : undefined, planPath: handoff ? planPath.trim() || undefined : undefined, skill: (agent.trust === "yes" || skill.startsWith("personal:")) && agent.skills.includes(skill) ? skill : undefined },
+    agent.send({ provider, prompt: refs ? `${refs}\n\n${expanded}` : expanded, model: auto ? undefined : model.trim() || undefined, modelBeforeAuto: auto ? model : undefined, effort: auto ? undefined : effort, shown: { text: text.trim(), files, pasted: pastedText }, images: canSee && pasted.length ? pasted.map((x) => x.path) : undefined, planPath: handoff ? planPath.trim() || undefined : undefined, skill },
       access[provider]);
     setPreview(undefined); pasted.forEach((x) => URL.revokeObjectURL(x.url)); setPasted([]);
-    setText(""); setPastedText({}); setFiles([]); setPlanPath(""); setSkill("");
+    setText(""); setPastedText({}); setFiles([]); setPlanPath("");
   }
 
   return (
@@ -183,7 +196,7 @@ export function Composer({ project, recent, user, providers, agent, access, setA
       {preview && <Viewer kind="image" title={t("Pasted image")} onClose={() => setPreview(undefined)}><img className="viewer-img" src={preview} alt={t("Pasted image")} /></Viewer>}
       <div className="chat-col"><FollowUps chat={agent.chat} remove={agent.removeFollowUp} resume={agent.resumeFollowUps} /></div>
       <div className="chat-col tray">
-        {trigger && <div className="composer-suggestions" role="listbox" id="composer-suggestions" aria-label={kind === "slash" ? t("Slash commands") : t("Project files")}>
+        {menu && <div className="composer-suggestions" role="listbox" id="composer-suggestions" aria-label={kind === "slash" ? t("Slash commands") : t("Project files")}>
           <div className="composer-suggestions-title">{kind === "slash" ? t("Slash commands") : t("Project files and folders")}</div>
           {options.length ? options.map((item, index) => <button type="button" role="option" id={`composer-option-${index}`} aria-selected={index === Math.min(activeOption, options.length - 1)} key={`${item.detail}:${item.action}`} onMouseDown={(e) => e.preventDefault()} onClick={() => chooseOption(index)}><span>{item.label}</span><small>{item.detail}</small></button>) : <div className="composer-suggestions-empty">{searchError || (kind === "mention" ? t("No matching files or folders") : t("No matching commands"))}</div>}
         </div>}
@@ -211,7 +224,7 @@ export function Composer({ project, recent, user, providers, agent, access, setA
           </div>
         )}
         <AIComposer
-          onAttach={attach} canSend={canSend} onSubmit={submit} queue={streaming && !localCommand}
+          onAttach={attach} canSend={canSend} onSubmit={submit} queue={streaming && !localCommand && !steering}
           onStop={streaming ? agent.stop : undefined} publishing={publishing}
           onDictate={(value) => { setText((draft) => draft ? `${draft} ${value}` : value); area.current?.focus(); }}
           mode={{ provider, access: access[provider], trusted, busy: streaming, review: () => setAskTrust(true), change: (value) => setAccess(provider, value) }}
@@ -219,11 +232,14 @@ export function Composer({ project, recent, user, providers, agent, access, setA
             pick: (p, m) => { setSelected(p); setAutomatic(false); setModels((c) => ({ ...c, [p]: m })); } }}
           input={{
             id: "composer", ref: area, value: text, "aria-autocomplete": "list",
-            "aria-controls": trigger ? "composer-suggestions" : undefined,
-            "aria-activedescendant": trigger && options.length ? `composer-option-${Math.min(activeOption, options.length - 1)}` : undefined,
+            ...(streaming && { placeholder: provider === "claude" ? t("Send a message to guide the agent…") : t("Queue another message…") }),
+            "aria-controls": menu ? "composer-suggestions" : undefined,
+            "aria-activedescendant": menu && options.length ? `composer-option-${Math.min(activeOption, options.length - 1)}` : undefined,
             onSelect: (e) => setCursor(e.currentTarget.selectionStart),
             onChange: (e) => {
               if (!preservesPastedMarkers(text, e.target.value, pastedText)) return toast(t("Select the whole pasted text marker to remove it"), "error");
+              // /usage al inicio abre la ventana en cuanto se termina de escribir, sin Enter.
+              if (e.target.value.startsWith("/usage") && !text.startsWith("/usage")) return openUsage(e.target.value.slice(6).trimStart());
               setText(e.target.value); setCursor(e.target.selectionStart); setDismissed(false);
             },
             onPaste,
@@ -258,12 +274,6 @@ export function Composer({ project, recent, user, providers, agent, access, setA
                 </>
               )}
             </Popover>
-            {agent.skills.some((name) => agent.trust === "yes" || name.startsWith("personal:")) && (
-              <select aria-label={t("Skill for this turn")} className="tray-chip" value={agent.skills.includes(skill) ? skill : ""} disabled={streaming} onChange={(e) => setSkill(e.target.value)}>
-                <option value="">{t("No skill")}</option>
-                {agent.skills.filter((name) => agent.trust === "yes" || name.startsWith("personal:")).map((name) => <option key={name} value={name}>{name.startsWith("personal:") ? t("{0} (personal)", name.slice(9)) : t("{0} (project)", name)}</option>)}
-              </select>
-            )}
           </div>
         </div>
         {status && <span className="tray-status tabular-nums" aria-live="polite">{status}</span>}

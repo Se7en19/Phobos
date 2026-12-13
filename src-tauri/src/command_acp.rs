@@ -40,7 +40,7 @@ impl Turn {
             let event = match update["sessionUpdate"].as_str() {
                 Some("agent_message_chunk") => text.map(|text| AgentEvent::Text { text: text.to_owned() }),
                 Some("agent_thought_chunk") => text.map(|text| AgentEvent::Thought { text: text.to_owned() }),
-                Some("tool_call") => update["title"].as_str().map(|title| AgentEvent::Tool { name: title.to_owned(), summary: String::new() }),
+                Some("tool_call") => update["title"].as_str().map(|title| AgentEvent::Tool { name: title.to_owned(), summary: String::new(), id: None, command: None }),
                 _ => None,
             };
             if let Some(event) = event { emit(event); }

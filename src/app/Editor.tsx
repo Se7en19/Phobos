@@ -2,7 +2,7 @@ import { t } from "@/state/i18n";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { listFiles, readDocument, saveDocument, type FileEntry } from "../ipc";
 import { markSaved, type Workspace } from "../state/editor";
-import { publishingGit, type ChatState } from "../state/chat";
+import { canSteer, publishingGit, type ChatState } from "../state/chat";
 import { gitPublishRequest } from "../state/git";
 import { providerColor, providerNames, type ProviderId } from "../ipc";
 import { tildePath, type Project } from "../state/projects";
@@ -88,7 +88,7 @@ function FileChat({ chat, file, provider, ask, stop, close, removeFollowUp, resu
             <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{t("Attached")}</span>
           </div>
         )}
-        {chat.messages.slice(-8).map((m, i) => m.role === "user" ? (
+        {[...chat.messages.slice(-8), ...(chat.steers ?? []).map((steer) => ({ role: "user" as const, text: steer.request.prompt }))].map((m, i) => m.role === "user" ? (
           <div key={i} style={{ padding: "10px 12px", borderRadius: "var(--radius-card)", background: "var(--surface-high)", border: "1px solid var(--border)", fontSize: 13, lineHeight: "18px", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{m.text.replace(/^About [^\n]*:\n/, "")}</div>
         ) : (
           <div key={i} style={{ fontSize: 13, lineHeight: "20px", color: m.status === "error" ? "var(--on-error-subtle)" : "var(--text-secondary)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
@@ -99,10 +99,14 @@ function FileChat({ chat, file, provider, ask, stop, close, removeFollowUp, resu
       <form style={{ padding: 12, borderTop: "1px solid var(--border)" }} onSubmit={(e) => { e.preventDefault(); send(); }}>
         <FollowUps chat={chat} remove={removeFollowUp} resume={resumeFollowUps} />
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 6px 6px 14px", borderRadius: "var(--radius-card)", background: "var(--surface-low)", border: "1px solid var(--border)" }}>
-          <input aria-label={t("Ask about this file")} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={file ? t("Ask about {0}…", basename(file)) : t("Ask about this project…")}
+          <input aria-label={t("Ask about this file")} value={draft} onChange={(e) => {
+              const value = e.target.value;
+              if (value.startsWith("/usage") && !draft.startsWith("/usage")) { ask("/usage"); setDraft(value.slice(6).trimStart()); }
+              else setDraft(value);
+            }} placeholder={file ? t("Ask about {0}…", basename(file)) : t("Ask about this project…")}
             style={{ flex: 1, minWidth: 0, border: 0, background: "transparent", color: "var(--text-primary)", font: "inherit", fontSize: 13, outline: "none" }} />
           {busy && <button type="button" className="btn btn-secondary btn-icon" aria-label={t("Stop")} disabled={publishingGit(chat)} onClick={stop}><Icon name="square" size={14} /></button>}
-          <button type="submit" className="btn btn-primary btn-icon" aria-label={busy && !local ? t("Queue message") : t("Send")} style={{ borderRadius: 9999 }} disabled={!canSend}><Icon name="arrow-up" size={14} /></button>
+          <button type="submit" className="btn btn-primary btn-icon" aria-label={busy && !local && !canSteer(chat, { provider, prompt: text }) ? t("Queue message") : t("Send")} style={{ borderRadius: 9999 }} disabled={!canSend}><Icon name="arrow-up" size={14} /></button>
         </div>
       </form>
     </ResizablePanel>

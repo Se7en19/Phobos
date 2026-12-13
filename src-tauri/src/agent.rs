@@ -1,10 +1,10 @@
 //! Ejecuta los CLIs sin interfaz y normaliza su salida a eventos de Phobos.
-use crate::{command_acp, hooks, mcp, plugins, providers::ProviderId};
+use crate::{claude_input, command_acp, hooks, mcp, plugins, providers::ProviderId};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -14,7 +14,17 @@ pub enum AgentEvent {
     Session { session_id: String },
     Text { text: String },
     Thought { text: String },
-    Tool { name: String, summary: String },
+    Tool {
+        name: String,
+        summary: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        command: Option<String>,
+    },
+    ToolResult { id: String, output: String, failed: bool },
+    /// Claude Code picked up a message that was sent while the turn ran.
+    Steered { id: String },
     Done { ok: bool, error: Option<String>, cost_usd: Option<f64>, duration_ms: Option<u64> },
 }
 
@@ -35,6 +45,32 @@ fn tool_summary(input: &Value) -> String {
         }
     }
     String::new()
+}
+
+/// Commands and their output are shown in the chat; anything longer is cut there.
+const TOOL_TEXT_LIMIT: usize = 2000;
+
+fn clip(text: &str) -> String {
+    match text.char_indices().nth(TOOL_TEXT_LIMIT) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_owned(),
+    }
+}
+
+fn tool_event(id: &Value, name: &str, input: &Value) -> AgentEvent {
+    let command = input["command"].as_str().map(clip);
+    // A command shows in its own box, so its row carries the description instead.
+    let label = input["description"].as_str().filter(|_| command.is_some()).or(input["skill"].as_str());
+    AgentEvent::Tool {
+        name: name.into(),
+        summary: label.map_or_else(|| tool_summary(input), |text| tool_summary(&serde_json::json!({ "description": text }))),
+        id: id.as_str().map(Into::into),
+        command,
+    }
+}
+
+fn tool_result(id: &Value, output: &str, failed: bool) -> Option<AgentEvent> {
+    Some(AgentEvent::ToolResult { id: id.as_str()?.into(), output: clip(output.trim_end()), failed })
 }
 
 /// Una línea del stream de `claude -p --output-format stream-json` → 0..n eventos.
@@ -64,9 +100,21 @@ fn normalize_claude(v: &Value) -> Vec<AgentEvent> {
             .into_iter()
             .flatten()
             .filter(|b| b["type"] == "tool_use")
-            .map(|b| AgentEvent::Tool {
-                name: b["name"].as_str().unwrap_or("tool").into(),
-                summary: tool_summary(&b["input"]),
+            .map(|b| tool_event(&b["id"], b["name"].as_str().unwrap_or("tool"), &b["input"]))
+            .collect(),
+        // Our own messages come back when Claude reads them; the rest of `user` is tool output.
+        Some("user") if v["isReplay"] == true => v["uuid"].as_str().map(|id| vec![AgentEvent::Steered { id: id.into() }]).unwrap_or_default(),
+        Some("user") => v["message"]["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|b| b["type"] == "tool_result")
+            .filter_map(|b| {
+                let text = b["content"].as_str().map(str::to_owned).unwrap_or_else(|| {
+                    b["content"].as_array().into_iter().flatten().filter_map(|part| part["text"].as_str()).collect::<Vec<_>>().join("\n")
+                });
+                let text = if text == "(Bash completed with no output)" { "" } else { &text };
+                tool_result(&b["tool_use_id"], text, b["is_error"] == true)
             })
             .collect(),
         Some("result") => {
@@ -114,7 +162,8 @@ fn reported_tokens(provider: ProviderId, v: &Value) -> Option<u64> {
 fn stream_events(provider: ProviderId, line: &str, tokens: &mut Option<u64>) -> Vec<AgentEvent> {
     let Ok(v) = serde_json::from_str::<Value>(line) else { return vec![] };
     if let Some(count) = reported_tokens(provider, &v) {
-        *tokens = if provider == ProviderId::Opencode { tokens.unwrap_or(0).checked_add(count) } else { Some(count) };
+        // Claude reports one result per turn it ran, and a late message gets a turn of its own.
+        *tokens = if matches!(provider, ProviderId::Opencode | ProviderId::Claude) { tokens.unwrap_or(0).checked_add(count) } else { Some(count) };
     }
     match provider {
         ProviderId::Claude => normalize_claude(&v),
@@ -122,13 +171,15 @@ fn stream_events(provider: ProviderId, line: &str, tokens: &mut Option<u64>) -> 
             Some("thread.started") => session(&v["thread_id"]),
             Some("item.completed") if v["item"]["type"] == "reasoning" => v["item"]["text"].as_str().filter(|s| !s.is_empty()).map(|s| vec![AgentEvent::Thought { text: s.into() }]).unwrap_or_default(),
             Some("item.completed") if v["item"]["type"] == "agent_message" => v["item"]["text"].as_str().filter(|s| !s.is_empty()).map(|s| vec![AgentEvent::Text { text: format!("{s}\n\n") }]).unwrap_or_default(),
-            Some("item.started") if v["item"]["type"] == "command_execution" => vec![AgentEvent::Tool {
-                name: "Shell".into(), summary: tool_summary(&v["item"]),
-            }],
-            Some("item.started") if v["item"]["type"] == "mcp_tool_call" => vec![AgentEvent::Tool {
-                name: v["item"]["tool"].as_str().unwrap_or("MCP").into(),
-                summary: tool_summary(&v["item"]["arguments"]),
-            }],
+            Some("item.started") if v["item"]["type"] == "command_execution" => vec![tool_event(&v["item"]["id"], "Shell", &v["item"])],
+            Some("item.completed") if v["item"]["type"] == "command_execution" => tool_result(
+                &v["item"]["id"], v["item"]["aggregated_output"].as_str().unwrap_or_default(), v["item"]["exit_code"].as_i64().is_some_and(|code| code != 0),
+            ).into_iter().collect(),
+            // Only whether it failed: the chat shows command output, not MCP results.
+            Some("item.completed") if v["item"]["type"] == "mcp_tool_call" =>
+                tool_result(&v["item"]["id"], "", v["item"]["status"] == "failed").into_iter().collect(),
+            Some("item.started") if v["item"]["type"] == "mcp_tool_call" =>
+                vec![tool_event(&v["item"]["id"], v["item"]["tool"].as_str().unwrap_or("MCP"), &v["item"]["arguments"])],
             Some("turn.completed") => vec![AgentEvent::Done { ok: true, error: None, cost_usd: None, duration_ms: None }],
             Some("turn.failed") => vec![AgentEvent::Done {
                 ok: false, error: Some(v["error"]["message"].as_str().unwrap_or("Codex turn failed").into()),
@@ -137,10 +188,8 @@ fn stream_events(provider: ProviderId, line: &str, tokens: &mut Option<u64>) -> 
             _ => vec![],
         },
         ProviderId::Command => match v["type"].as_str() {
-            Some("event") if v["event"]["type"] == "tool_running" => vec![AgentEvent::Tool {
-                name: v["event"]["toolName"].as_str().unwrap_or("tool").into(),
-                summary: tool_summary(&v["event"]),
-            }],
+            Some("event") if v["event"]["type"] == "tool_running" =>
+                vec![tool_event(&Value::Null, v["event"]["toolName"].as_str().unwrap_or("tool"), &v["event"])],
             Some("result") => {
                 let ok = v["subtype"] == "success";
                 let mut events = session(&v["sessionId"]);
@@ -158,10 +207,13 @@ fn stream_events(provider: ProviderId, line: &str, tokens: &mut Option<u64>) -> 
         ProviderId::Opencode => match v["type"].as_str() {
             Some("step_start") => session(&v["sessionID"]),
             Some("text") => response(&v["part"]["text"]),
-            Some("tool_use") => vec![AgentEvent::Tool {
-                name: v["part"]["tool"].as_str().unwrap_or("tool").into(),
-                summary: tool_summary(&v["part"]["state"]["input"]),
-            }],
+            // OpenCode reports a tool once it has finished, output included.
+            Some("tool_use") => {
+                let (id, state) = (&v["part"]["callID"], &v["part"]["state"]);
+                let mut events = vec![tool_event(id, v["part"]["tool"].as_str().unwrap_or("tool"), &state["input"])];
+                events.extend(state["output"].as_str().and_then(|output| tool_result(id, output, state["status"] == "error")));
+                events
+            }
             Some("error") => vec![AgentEvent::Done {
                 ok: false, error: Some(v["error"]["message"].as_str().unwrap_or("OpenCode turn failed").into()),
                 cost_usd: None, duration_ms: None,
@@ -174,6 +226,8 @@ fn stream_events(provider: ProviderId, line: &str, tokens: &mut Option<u64>) -> 
 #[derive(Default)]
 pub struct Turns {
     active: Mutex<HashMap<String, ActiveTurn>>,
+    /// Running Claude turns that accept more messages.
+    inputs: Mutex<HashMap<String, SharedInput>>,
     providers: Mutex<HashMap<String, ProviderId>>,
 }
 
@@ -190,6 +244,8 @@ impl Turns {
         }
     }
 }
+
+type SharedInput = Arc<Mutex<claude_input::Input<ChildStdin>>>;
 
 enum ActiveTurn {
     Starting,
@@ -219,12 +275,13 @@ fn emit(app: &AppHandle, turn_id: &str, event: &AgentEvent) {
 #[serde(rename_all = "lowercase")]
 pub enum AgentAccess { Standard, Edit, Plan, Auto }
 
-fn build_command(bin: std::path::PathBuf, project_path: &str, prompt: &str, session_id: Option<&str>, mode: &str, trusted: bool) -> Command {
+/// The prompt goes in through stdin (see `claude_input`).
+fn build_command(bin: std::path::PathBuf, project_path: &str, session_id: Option<&str>, mode: &str, trusted: bool) -> Command {
     let mut cmd = Command::new(bin);
-    cmd.args(["-p", prompt, "--output-format", "stream-json", "--include-partial-messages", "--verbose"])
+    cmd.args(["-p", "--input-format", "stream-json", "--replay-user-messages", "--output-format", "stream-json", "--include-partial-messages", "--verbose"])
         .args(["--permission-mode", mode])
         .current_dir(project_path)
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     // Proyecto sin confiar: se ignoran sus settings.json y su .mcp.json (hooks, permisos y servidores
@@ -255,12 +312,6 @@ fn build_provider_command_with_mcp(
     if access == AgentAccess::Auto && (approved.is_none() || !matches!(provider, ProviderId::Claude | ProviderId::Codex)) {
         return Err("Auto mode requires a trusted project and a supported provider".into());
     }
-    let with_paths;
-    let prompt = if provider == ProviderId::Claude && !images.is_empty() {
-        let list: Vec<_> = images.iter().map(|p| p.display().to_string()).collect();
-        with_paths = format!("{prompt}\n\nAttached images (open each one with your Read tool):\n{}", list.join("\n"));
-        with_paths.as_str()
-    } else { prompt };
     if session_id.is_some_and(|s| {
         !s.starts_with(|c: char| c.is_ascii_alphanumeric())
             || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
@@ -282,7 +333,7 @@ fn build_provider_command_with_mcp(
                 AgentAccess::Edit if approved.is_some() => "acceptEdits",
                 _ => "manual",
             };
-            cmd = build_command(bin, project_path, prompt, session_id, mode, approved.is_some());
+            cmd = build_command(bin, project_path, session_id, mode, approved.is_some());
             mcp::configure(&mut cmd, provider, project_path, &servers);
             if let Some(config) = approved {
                 let settings = config.claude_settings(query)?;
@@ -337,7 +388,8 @@ fn build_provider_command_with_mcp(
             cmd.args(["--", prompt]);
         }
     }
-    cmd.current_dir(project_path).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let stdin = if provider == ProviderId::Claude { Stdio::piped() } else { Stdio::null() };
+    cmd.current_dir(project_path).stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped());
     Ok((cmd, acp_servers))
 }
 
@@ -395,6 +447,25 @@ fn prepare_claude_home(dir: &std::path::Path, home: &std::path::Path) -> std::io
     let skills = dir.with_file_name("skills");
     settings["permissions"] = serde_json::json!({ "allow": [format!("Read(/{}/**)", skills.display())] });
     std::fs::write(path, settings.to_string())
+}
+
+/// Adds a message to a running Claude turn.
+#[tauri::command]
+pub async fn steer_turn(
+    app: AppHandle,
+    turns: State<'_, Turns>,
+    turn_id: String,
+    message_id: String,
+    prompt: String,
+    images: Option<Vec<String>>,
+) -> Result<(), String> {
+    let images = images.unwrap_or_default();
+    if images.len() > 6 { return Err("Attach at most 6 images per message".into()); }
+    let images = if images.is_empty() { vec![] } else { crate::attachments::checked(&crate::attachments::dir(&app)?, &images)? };
+    let input = turns.inputs.lock().unwrap().get(&turn_id).cloned().ok_or("This turn does not accept more messages")?;
+    let text = claude_input::with_images(&prompt, &images);
+    tauri::async_runtime::spawn_blocking(move || input.lock().unwrap().send(&message_id, &text))
+        .await.map_err(|e| format!("Could not send the message: {e}"))?
 }
 
 #[tauri::command]
@@ -483,7 +554,7 @@ pub async fn start_turn(
             .await.map_err(|e| format!("Could not save the Git checkpoint: {e}"))?
             .map_err(|e| format!("Could not save the Git checkpoint: {e}"))?;
         if let Some(reference) = checkpoint {
-            emit(&app, &turn_id, &AgentEvent::Tool { name: "Git checkpoint".into(), summary: reference });
+            emit(&app, &turn_id, &AgentEvent::Tool { name: "Git checkpoint".into(), summary: reference, id: None, command: None });
         }
     }
     let path = match &workspace {
@@ -496,8 +567,12 @@ pub async fn start_turn(
             && app.path().home_dir().is_ok_and(|home| prepare_claude_home(dir, &home).is_ok()));
     let codex_home = (provider == ProviderId::Codex).then(crate::providers::isolated_codex_home).flatten()
         .filter(|dir| session_id.as_deref().is_none_or(|id| codex_owns_session(dir, id)));
+    // A message sent mid-turn may bring images even if the first one had none.
+    let attachments = (provider == ProviderId::Claude && !board_task && images.is_empty())
+        .then(|| crate::attachments::dir(&app).ok()).flatten()
+        .filter(|dir| std::fs::create_dir_all(dir).is_ok());
     let skill_app = app.clone();
-    let (mut cmd, acp_turn) = tauri::async_runtime::spawn_blocking(move || {
+    let (mut cmd, acp_turn, first_message) = tauri::async_runtime::spawn_blocking(move || {
         let config = read_config(&path);
         let trusted = config.is_trusted(trusted_fingerprint.as_deref());
         let query = format!("{provider:?}\n{access:?}\n{}\n{prompt}", skill.as_deref().unwrap_or_default()).to_lowercase();
@@ -520,15 +595,19 @@ pub async fn start_turn(
         // A Phobos started from inside Claude Code would otherwise inherit its plugin folders.
         if let Some(dir) = claude_home { cmd.env("CLAUDE_CONFIG_DIR", dir).env_remove("CLAUDE_CODE_PLUGIN_DIRS"); }
         if let Some(dir) = codex_home { cmd.env("CODEX_HOME", dir); }
+        if let Some(dir) = attachments { cmd.arg(format!("--add-dir={}", dir.display())); }
+        let first_message = (provider == ProviderId::Claude).then(|| claude_input::with_images(&prompt, &images));
         if let Some((sandbox, project)) = workspace {
-            return Ok((read_only_workspace_command(cmd, &sandbox, &project), None));
+            let mut cmd = read_only_workspace_command(cmd, &sandbox, &project);
+            if first_message.is_some() { cmd.stdin(Stdio::piped()); }
+            return Ok((cmd, None, first_message));
         }
         let acp_turn = if provider == ProviderId::Command && access == AgentAccess::Edit {
             drop(crate::editor::project_root(&path)?);
             cmd.stdin(Stdio::piped());
             Some(command_acp::Turn { cwd: path, prompt, session_id, model, servers: acp_servers })
         } else { None };
-        Ok::<_, String>((cmd, acp_turn))
+        Ok::<_, String>((cmd, acp_turn, first_message))
     }).await.map_err(|e| format!("Could not prepare the agent turn: {e}"))??;
     let (child, stdin, stdout, mut stderr) = {
         let mut active = turns.active.lock().unwrap();
@@ -556,6 +635,16 @@ pub async fn start_turn(
         let mut result = None;
         let mut has_session = false;
         let mut tokens = None;
+        let mut batched = false;
+        let mut stdin = stdin;
+        let input = first_message.and_then(|text| {
+            let mut input = claude_input::Input::new(stdin.take()?);
+            // A CLI that already quit leaves its reason on stderr, reported below.
+            let _ = input.send(&turn_id, &text);
+            let input = Arc::new(Mutex::new(input));
+            if !board_task { app.state::<Turns>().inputs.lock().unwrap().insert(turn_id.clone(), input.clone()); }
+            Some(input)
+        });
         if let Some(turn) = acp_turn {
             let completion = turn.run(stdin.expect("ACP uses piped stdin"), BufReader::new(stdout), |event| emit(&app, &turn_id, &event));
             result = Some(AgentEvent::Done { ok: completion.is_ok(), error: completion.err(), cost_usd: None, duration_ms: None });
@@ -563,7 +652,15 @@ pub async fn start_turn(
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 for ev in stream_events(provider, &line, &mut tokens) {
                     match ev {
-                        AgentEvent::Done { .. } => result = Some(ev),
+                        AgentEvent::Done { ok, .. } => {
+                            // A message still waiting gets its own turn, so this is not the end yet.
+                            if input.as_ref().is_some_and(|input| !input.lock().unwrap().finish(!ok)) { batched = true; }
+                            else { result = Some(ev); }
+                        }
+                        AgentEvent::Steered { ref id } => {
+                            if let Some(input) = &input { input.lock().unwrap().picked_up(id); }
+                            emit(&app, &turn_id, &ev);
+                        }
                         AgentEvent::Session { .. } if has_session => {},
                         _ => {
                             has_session |= matches!(ev, AgentEvent::Session { .. });
@@ -584,11 +681,13 @@ pub async fn start_turn(
         };
         let stderr = err_buf.join().unwrap_or_default();
         app.state::<Turns>().active.lock().unwrap().remove(&turn_id);
+        app.state::<Turns>().inputs.lock().unwrap().remove(&turn_id);
         let elapsed = Some(started.elapsed().as_millis() as u64);
         let success = status.as_ref().is_ok_and(|s| s.success());
         let result = match result {
             Some(AgentEvent::Done { ok, error, cost_usd, duration_ms }) if !ok || success => {
-                AgentEvent::Done { ok, error, cost_usd, duration_ms: duration_ms.or(elapsed) }
+                // With several turns the CLI only times the last one.
+                AgentEvent::Done { ok, error, cost_usd, duration_ms: duration_ms.filter(|_| !batched).or(elapsed) }
             }
             None if provider == ProviderId::Opencode && success && has_session => {
                 AgentEvent::Done { ok: true, error: None, cost_usd: None, duration_ms: elapsed }
@@ -842,7 +941,7 @@ mod tests {
             vec![AgentEvent::Text { text: "hola\n\n".into() }]);
         assert!(matches!(codex(r#"{"type":"turn.completed"}"#).as_slice(), [AgentEvent::Done { ok: true, .. }]));
         assert_eq!(command(r#"{"type":"event","event":{"type":"tool_running","toolName":"read_file","description":"Read the plan"}}"#),
-            vec![AgentEvent::Tool { name: "read_file".into(), summary: "Read the plan".into() }]);
+            vec![AgentEvent::Tool { name: "read_file".into(), summary: "Read the plan".into(), id: None, command: None }]);
         assert!(matches!(command(r#"{"type":"result","subtype":"success","sessionId":"command-id","finalText":"hola"}"#).as_slice(),
             [AgentEvent::Session { .. }, AgentEvent::Text { .. }, AgentEvent::Done { ok: true, .. }]));
         assert_eq!(opencode(r#"{"type":"text","sessionID":"ses_x","part":{"text":"hola"}}"#),
@@ -1041,17 +1140,23 @@ mod tests {
     #[ignore]
     fn real_claude_turn_streams_text_and_finishes() {
         let bin = crate::providers::find_in_path("claude").expect("claude");
-        let mut cmd = build_command(bin, ".", "Responde solo con la palabra: hola", None, "default", false);
-        let out = cmd.args(["--model", "haiku"]).output().expect("spawn");
-        let events: Vec<_> = String::from_utf8_lossy(&out.stdout).lines().flat_map(normalize).collect();
+        let cmd = build_command(bin.clone(), ".", None, "default", false);
+        // Claude ignora un uuid que la sesión ya tiene: cada mensaje lleva el suyo.
+        let ask = |mut cmd: Command, id: &str, prompt: &str| {
+            let mut child = cmd.args(["--model", "haiku"]).spawn().expect("spawn");
+            let mut input = claude_input::Input::new(child.stdin.take().unwrap());
+            input.send(id, prompt).unwrap();
+            assert!(input.finish(true));
+            let out = child.wait_with_output().unwrap();
+            String::from_utf8_lossy(&out.stdout).lines().flat_map(normalize).collect::<Vec<_>>()
+        };
+        let events = ask(cmd, "00000000-0000-4000-8000-000000000001", "Responde solo con la palabra: hola");
         assert!(events.iter().any(|e| matches!(e, AgentEvent::Session { .. })), "{events:?}");
         assert!(events.iter().any(|e| matches!(e, AgentEvent::Text { .. })), "{events:?}");
-        assert!(matches!(events.last(), Some(AgentEvent::Done { ok: true, .. })), "{events:?}");
+        assert!(matches!(events.iter().rfind(|e| matches!(e, AgentEvent::Done { .. })), Some(AgentEvent::Done { ok: true, .. })), "{events:?}");
         // reanudar con la sesión devuelta
-        let sid = events.iter().find_map(|e| if let AgentEvent::Session { session_id } = e { Some(session_id.clone()) } else { None }).unwrap();
-        let bin = crate::providers::find_in_path("claude").unwrap();
-        let out2 = build_command(bin, ".", "¿Qué palabra dijiste? Una sola palabra", Some(&sid), "default", false).args(["--model", "haiku"]).output().unwrap();
-        let ev2: Vec<_> = String::from_utf8_lossy(&out2.stdout).lines().flat_map(normalize).collect();
+        let sid = events.iter().find_map(|e| match e { AgentEvent::Session { session_id } => Some(session_id.clone()), _ => None }).unwrap();
+        let ev2 = ask(build_command(bin, ".", Some(&sid), "default", false), "00000000-0000-4000-8000-000000000002", "¿Qué palabra dijiste? Una sola palabra");
         assert!(matches!(ev2.last(), Some(AgentEvent::Done { ok: true, .. })), "{ev2:?}");
     }
 
@@ -1083,7 +1188,8 @@ mod tests {
         assert!(at < codex.iter().position(|a| a == "--").unwrap());
         let claude = args(ProviderId::Claude);
         assert!(claude.contains(&"--add-dir=/cache/attachments".to_string()));
-        assert!(claude.iter().any(|a| a.contains("/cache/attachments/a.png") && a.starts_with("look")));
+        let message = claude_input::with_images("look", &img);
+        assert!(message.starts_with("look") && message.contains("/cache/attachments/a.png"));
         let opencode = args(ProviderId::Opencode);
         assert_eq!(opencode[opencode.iter().position(|a| a == "--file").unwrap() + 1], "/cache/attachments/a.png");
     }
@@ -1164,8 +1270,12 @@ mod tests {
         assert_eq!(tokens, None);
         stream_events(ProviderId::Codex, r#"{"type":"turn.completed","usage":{"input_tokens":7,"cached_input_tokens":4,"output_tokens":2}}"#, &mut tokens);
         assert_eq!(tokens, Some(9));
-        stream_events(ProviderId::Claude, r#"{"type":"result","usage":{"input_tokens":2,"cache_creation_input_tokens":1,"cache_read_input_tokens":4,"output_tokens":3}}"#, &mut tokens);
+        tokens = None;
+        let result = r#"{"type":"result","usage":{"input_tokens":2,"cache_creation_input_tokens":1,"cache_read_input_tokens":4,"output_tokens":3}}"#;
+        stream_events(ProviderId::Claude, result, &mut tokens);
         assert_eq!(tokens, Some(10));
+        stream_events(ProviderId::Claude, result, &mut tokens);
+        assert_eq!(tokens, Some(20), "a late message adds its own turn");
         tokens = None;
         for _ in 0..2 {
             stream_events(ProviderId::Opencode, r#"{"type":"step_finish","part":{"tokens":{"total":4}}}"#, &mut tokens);
@@ -1235,7 +1345,7 @@ mod tests {
 
     #[test]
     fn untrusted_project_loads_only_user_settings() {
-        let args = |t| build_command("claude".into(), ".", "x", None, "default", t).get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let args = |t| build_command("claude".into(), ".", None, "default", t).get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
         let untrusted = args(false);
         assert!(untrusted.windows(2).any(|w| w == ["--setting-sources", "user"]));
         assert!(untrusted.contains(&"--strict-mcp-config".to_string()));
@@ -1257,11 +1367,24 @@ mod tests {
     }
 
     #[test]
+    fn claude_commands_show_their_description_output_and_picked_up_messages() {
+        let call = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"git status","description":"Show status"}}]}}"#;
+        assert_eq!(normalize(call), vec![AgentEvent::Tool { name: "Bash".into(), summary: "Show status".into(), id: Some("t1".into()), command: Some("git status".into()) }]);
+        let out = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"(Bash completed with no output)","is_error":false}]}}"#;
+        assert_eq!(normalize(out), vec![AgentEvent::ToolResult { id: "t1".into(), output: String::new(), failed: false }]);
+        let parts = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":[{"type":"text","text":"boom\n"}],"is_error":true}]}}"#;
+        assert_eq!(normalize(parts), vec![AgentEvent::ToolResult { id: "t2".into(), output: "boom".into(), failed: true }]);
+        let replay = r#"{"type":"user","isReplay":true,"uuid":"m1","message":{"role":"user","content":"and bigger"}}"#;
+        assert_eq!(normalize(replay), vec![AgentEvent::Steered { id: "m1".into() }]);
+        assert_eq!(clip(&"é".repeat(TOOL_TEXT_LIMIT + 5)).chars().count(), TOOL_TEXT_LIMIT + 1);
+    }
+
+    #[test]
     fn init_gives_session_and_tool_use_gives_tool() {
         let i = r#"{"type":"system","subtype":"init","session_id":"abc"}"#;
         assert_eq!(normalize(i), vec![AgentEvent::Session { session_id: "abc".into() }]);
         let t = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"x"},{"type":"tool_use","name":"Bash","input":{"command":"ls -la\nmore"}}]}}"#;
-        assert_eq!(normalize(t), vec![AgentEvent::Tool { name: "Bash".into(), summary: "ls -la".into() }]);
+        assert_eq!(normalize(t), vec![AgentEvent::Tool { name: "Bash".into(), summary: "ls -la".into(), id: None, command: Some("ls -la\nmore".into()) }]);
     }
 
     #[test]
