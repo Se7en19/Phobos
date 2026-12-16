@@ -688,6 +688,7 @@ pub async fn start_turn(
         let mut has_session = false;
         let mut tokens = None;
         let mut context = ContextUsage::default();
+        let mut guard = crate::loop_guard::LoopGuard::default();
         let mut batched = false;
         let mut stdin = stdin;
         let input = first_message.and_then(|text| {
@@ -704,6 +705,7 @@ pub async fn start_turn(
         } else {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 for ev in stream_events(provider, &line, &mut tokens, &mut context) {
+                    if let Some(notice) = guard.observe(&ev) { emit(&app, &turn_id, &notice); }
                     match ev {
                         AgentEvent::Done { ok, .. } => {
                             // A message still waiting gets its own turn, so this is not the end yet.

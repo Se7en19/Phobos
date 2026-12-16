@@ -8,6 +8,7 @@ mod editor;
 mod graph;
 mod search;
 mod hooks;
+mod loop_guard;
 mod mcp;
 mod personal_skills;
 mod plugins;
