@@ -2,7 +2,7 @@ import { t, translateError } from "@/state/i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { startTurn as ipcStart, stopTurn, steerTurn, gitCommitPush } from "../ipc";
-import { applyEvent, emptyChat, loadChats, saveChats, startTurn, turnInput, nextFollowUp, canSteer, type AgentEvent, type ChatState, type TurnRequest } from "./chat";
+import { applyEvent, emptyChat, freshSession, loadChats, saveChats, startTurn, turnInput, nextFollowUp, canSteer, type AgentEvent, type ChatState, type TurnRequest } from "./chat";
 import { graphAfterTurn } from "./projects";
 import { debug, log } from "./log";
 import { recordTurn } from "./usage";
@@ -151,6 +151,10 @@ export function useAgent() {
     setChats((current) => current[key]?.followUpsPaused ? { ...current, [key]: { ...current[key], followUpsPaused: false } } : current);
   }, []);
 
+  const fresh = useCallback((key: string) => {
+    setChats((current) => current[key] && !current[key].turnId ? { ...current, [key]: freshSession(current[key]) } : current);
+  }, []);
+
   const stop = useCallback((key: string) => {
     const entry = [...turns.current].find(([, turn]) => turn.key === key);
     if (entry && !entry[1].git) {
@@ -173,5 +177,5 @@ export function useAgent() {
     setChats((current) => { const next = { ...current }; delete next[key]; return next; });
   }, []);
 
-  return { doctor, closeDoctor: () => setDoctor(false), chats, send, stop, retry, removeChat, removeFollowUp, resumeFollowUps, usageProvider, closeUsage: () => setUsageProvider(undefined) };
+  return { doctor, closeDoctor: () => setDoctor(false), chats, send, stop, retry, fresh, removeChat, removeFollowUp, resumeFollowUps, usageProvider, closeUsage: () => setUsageProvider(undefined) };
 }

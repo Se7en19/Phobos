@@ -6,7 +6,7 @@ import { modelEffort, useModelCatalog } from "./ModelPicker";
 import { updatePrefs, usePrefs } from "../state/prefs";
 import { TrustDialog } from "./TrustDialog";
 import { nextMode } from "./AgentMenus";
-import { AIContextMeter } from "@/components/ui/kokonut-ai-context-meter";
+import { AIContextMeter, formatTokens } from "@/components/ui/kokonut-ai-context-meter";
 import AIComposer from "@/components/ui/ai-prompt-composer-with-model-selector";
 import { Popover } from "../ui/Popover";
 import { Viewer } from "../ui/Viewer";
@@ -15,11 +15,11 @@ import { toast } from "../ui/toast";
 import { saveImage, searchFiles, providerNames, isReady, type ProjectConfig, type AgentAccess, type ProviderId, type ProviderStatus } from "../ipc";
 import { tildePath, type Project } from "../state/projects";
 import type { ChatState, TurnRequest } from "../state/chat";
-import { canSteer, expandPastedText, mentionedSkill, preservesPastedMarkers, publishingGit, skillLabel } from "../state/chat";
+import { cacheLeft, canSteer, expandPastedText, mentionedSkill, preservesPastedMarkers, publishingGit, skillLabel } from "../state/chat";
 import { gitPublishRequest } from "../state/git";
 
 export const chatProviders: ProviderId[] = ["claude", "codex", "opencode", "command"];
-export type Agent = { chat: ChatState; trust: "yes" | "no" | "changed" | "checking"; hasSharedConfig: boolean; skills: string[]; onTrust: (config: ProjectConfig) => void; send: (request: TurnRequest, access: AgentAccess) => void; stop: () => void; retry: (access: AgentAccess) => void; removeFollowUp: (id: string) => void; resumeFollowUps: () => void };
+export type Agent = { chat: ChatState; trust: "yes" | "no" | "changed" | "checking"; hasSharedConfig: boolean; skills: string[]; onTrust: (config: ProjectConfig) => void; send: (request: TurnRequest, access: AgentAccess) => void; stop: () => void; fresh: () => void; retry: (access: AgentAccess) => void; removeFollowUp: (id: string) => void; resumeFollowUps: () => void };
 export type AccessModes = Record<ProviderId, AgentAccess>;
 
 const rel = (project: Project, f: string) => (f.startsWith(`${project.path}/`) ? f.slice(project.path.length + 1) : f);
@@ -66,6 +66,15 @@ export function Composer({ project, recent, user, providers, agent, access, setA
   const trusted = agent.trust === "yes";
   const handoff = !!last && last.provider !== provider;
   const streaming = !!agent.chat.turnId;
+  // La caché de Claude vence a la hora; el reloj solo corre mientras haya una sesión que vigilar.
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!agent.chat.sessionId) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, [agent.chat.sessionId, agent.chat.updatedAt]);
+  const cache = cacheLeft(agent.chat, now);
   const publishing = publishingGit(agent.chat);
   const git = !files.length && !pasted.length && gitPublishRequest(text);
   const localCommand = !files.length && !pasted.length && ["/usage", "/doctor"].includes(text.trim());
@@ -195,6 +204,12 @@ export function Composer({ project, recent, user, providers, agent, access, setA
       )}
       {askTrust && <TrustDialog path={project.path} onTrust={agent.onTrust} onClose={() => setAskTrust(false)} />}
       {preview && <Viewer kind="image" title={t("Pasted image")} onClose={() => setPreview(undefined)}><img className="viewer-img" src={preview} alt={t("Pasted image")} /></Viewer>}
+      {cache && cache.left <= 0 && !streaming && (
+        <div className="chat-col banner banner-info" role="status" style={{ marginBottom: 12 }}>
+          <div style={{ fontSize: 12 }}>{t("The cache expired: your next message re-reads about {0} tokens. A fresh session carries a short summary instead.", formatTokens(cache.tokens))}</div>
+          <button type="button" className="btn btn-secondary" style={{ height: 28, padding: "0 10px", flexShrink: 0 }} onClick={agent.fresh}>{t("Continue with a summary")}</button>
+        </div>
+      )}
       <div className="chat-col"><FollowUps chat={agent.chat} remove={agent.removeFollowUp} resume={agent.resumeFollowUps} /></div>
       <div className="chat-col tray">
         {menu && <div className="composer-suggestions" role="listbox" id="composer-suggestions" aria-label={kind === "slash" ? t("Slash commands") : t("Project files")}>
@@ -276,7 +291,7 @@ export function Composer({ project, recent, user, providers, agent, access, setA
               )}
             </Popover>
           </div>
-          {!handoff && agent.chat.usage && <AIContextMeter usage={agent.chat.usage} model={last?.model || providerNames[provider]} />}
+          {!handoff && agent.chat.usage && <AIContextMeter usage={agent.chat.usage} model={last?.model || providerNames[provider]} cacheMs={cache ? cache.left : undefined} />}
         </div>
         {status && <span className="tray-status tabular-nums" aria-live="polite">{status}</span>}
       </div>

@@ -288,6 +288,7 @@ export default function App() {
                   removeFollowUp: (id) => agents.removeFollowUp(chatKey, id),
                   resumeFollowUps: () => agents.resumeFollowUps(chatKey),
                   stop: () => project && agents.stop(chatKey),
+                  fresh: () => agents.fresh(chatKey),
                   retry: (value) => project && agents.retry(project.path, value, storedFp, chatKey) }} openRecent={(p) => use(p.path)} />
             </div>
             {chatTerminal && projectPath && <ResizablePanel as="section" label={t("Integrated terminal")} className="terminal-panel" edge="left" min={240} max={760} maxPercent={60}>

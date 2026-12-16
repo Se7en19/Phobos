@@ -176,6 +176,8 @@ export function applyEvent(s: ChatState, ev: AgentEvent): ChatState {
   };
 }
 
+const EDITS = /^(Edit|Write|MultiEdit|NotebookEdit)$/;
+
 function excerpt(text: string, limit: number) {
   if (text.length <= limit) return text;
   const half = Math.floor((limit - 3) / 2);
@@ -184,12 +186,14 @@ function excerpt(text: string, limit: number) {
   return head + " … " + tail;
 }
 
-// Preserve the opening request and newest messages without expanding old paste markers.
+// Preserve the opening request, the files touched and newest messages without expanding old paste markers.
 function handoff(messages: Msg[]) {
   const first = messages.find((m) => m.role === "user" && m.text);
   const opening = first ? "User: " + excerpt(messages.length > 12 ? first.text : fullText(first), 4000) : "";
+  const edited = [...new Set(messages.flatMap((m) => m.role === "assistant" ? m.tools.filter((tool) => EDITS.test(tool.name)).map((tool) => tool.summary) : []))].slice(-15);
+  const files = edited.length ? "Files changed so far: " + edited.join(", ") : "";
   const recent: string[] = [];
-  let remaining = 16000 - opening.length - 8;
+  let remaining = 16000 - opening.length - files.length - 8;
   let omitted = messages.length > 12;
   for (const m of messages.slice(first ? -11 : -12).reverse()) {
     if (m === first || !m.text) continue;
@@ -200,8 +204,25 @@ function handoff(messages: Msg[]) {
     remaining -= line.length + 2;
     recent.unshift(line);
   }
-  return [opening, omitted ? "…" : "", ...recent].filter(Boolean).join("\n\n");
+  return [opening, files, omitted ? "…" : "", ...recent].filter(Boolean).join("\n\n");
 }
+
+// Claude Code guarda el prompt en caché una hora (medido en sesiones reales, también las de Phobos): con
+// pausas de 6 a 15 min el turno sigue leyendo caché, y pasada la hora vuelve a escribir toda la conversación.
+export const CACHE_TTL_MS = 60 * 60_000;
+const COLD_MIN_TOKENS = 20_000;
+
+/** Cuánto le queda a la caché de la sesión de Claude; negativo si ya expiró. null si no importa (corta, otro agente, sin sesión). */
+export function cacheLeft(chat: ChatState, now: number) {
+  const last = chat.messages.at(-1);
+  const context = chat.usage?.context;
+  const tokens = context ? context.input + context.cache + context.output : 0;
+  if (chat.lastTurn?.provider !== "claude" || !chat.sessionId || chat.turnId || last?.role !== "assistant" || last.local || last.ts === undefined || tokens < COLD_MIN_TOKENS) return null;
+  return { left: last.ts + CACHE_TTL_MS - now, tokens };
+}
+
+/** Suelta la sesión: el siguiente mensaje manda un resumen breve (handoff) en vez de releer toda la conversación. */
+export const freshSession = (chat: ChatState): ChatState => ({ ...chat, sessionId: undefined, usage: undefined });
 
 export function turnInput(chat: ChatState, request: TurnRequest, retry: boolean) {
   const { provider, prompt, planPath } = request;

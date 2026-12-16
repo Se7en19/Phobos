@@ -61,7 +61,7 @@ function useTweened(target: number, duration = 450) {
   return value;
 }
 
-const formatTokens = (tokens: number) =>
+export const formatTokens = (tokens: number) =>
   tokens >= 1000
     ? `${(tokens / 1000).toFixed(tokens >= 10_000 ? 0 : 1)}k`
     : `${Math.round(tokens)}`;
@@ -97,7 +97,7 @@ function Ring({ share }: { share: number }) {
   );
 }
 
-function Breakdown({ segments, limit, compactAt, model, share }: { segments: ContextSegment[]; limit: number; compactAt: number; model: string; share: number }) {
+function Breakdown({ segments, limit, compactAt, model, share, cacheMs }: { segments: ContextSegment[]; limit: number; compactAt: number; model: string; share: number; cacheMs?: number }) {
   const [active, setActive] = useState<string | null>(null);
   const used = segments.reduce((sum, segment) => sum + segment.tokens, 0);
   const free = Math.max(0, limit - used);
@@ -150,12 +150,13 @@ function Breakdown({ segments, limit, compactAt, model, share }: { segments: Con
           <small><Tweened format={percent} value={(free / limit) * 100} /></small>
         </li>
       </ul>
+      {cacheMs !== undefined && <p className="ctx-cache" data-cold={cacheMs <= 0 || undefined}>{cacheMs > 0 ? t("Cache warm for {0} more min", Math.ceil(cacheMs / 60_000)) : t("Cache expired")}</p>}
     </div>
   );
 }
 
 // The CLI's aggregate turn count can span many model calls. Never use it as a window size.
-export function AIContextMeter({ usage: { context, tokens }, model }: { usage: TurnUsage; model: string }) {
+export function AIContextMeter({ usage: { context, tokens }, model, cacheMs }: { usage: TurnUsage; model: string; cacheMs?: number }) {
   const { reduceMotion } = usePrefs();
   const rootRef = useRef<HTMLDivElement>(null);
   const segments: ContextSegment[] = context ? [
@@ -231,7 +232,7 @@ export function AIContextMeter({ usage: { context, tokens }, model }: { usage: T
               aria-label={t("Context")}
               transition={{ type: "spring", bounce: 0, duration: 0.3 }}
             >
-              <Breakdown compactAt={compactAt} limit={limit} model={model} segments={segments} share={share} />
+              <Breakdown cacheMs={cacheMs} compactAt={compactAt} limit={limit} model={model} segments={segments} share={share} />
             </motion.div>
           )}
         </AnimatePresence>

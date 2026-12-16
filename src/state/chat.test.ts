@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { applyEvent, chatTitle, emptyChat, expandPastedText, fullText, nextFollowUp, preservesPastedMarkers, projectChats, restoreChats, saveChats, startTurn, turnInput, canSteer, mentionedSkill, timeline } from "./chat";
+import { applyEvent, cacheLeft, freshSession, chatTitle, emptyChat, expandPastedText, fullText, nextFollowUp, preservesPastedMarkers, projectChats, restoreChats, saveChats, startTurn, turnInput, canSteer, mentionedSkill, timeline } from "./chat";
 
 test("los chats antiguos y nuevos aparecen en su proyecto, sin mezclar tareas", () => {
   const old = startTurn(emptyChat, { provider: "codex", prompt: "  Chat anterior\ncon detalle  " }, "1");
@@ -202,4 +202,22 @@ test("el contexto de la última llamada se conserva aparte del consumo y se limp
   const restored = restoreChats({ chat: done }).chat;
   expect(restored.usage).toEqual({ tokens: 42, context });
   expect(startTurn(restored, { provider: "codex", prompt: "test" }, "2").usage).toBeUndefined();
+});
+
+test("la caché de Claude vence a la hora y soltar la sesión manda un resumen con los archivos editados", () => {
+  let s = startTurn(emptyChat, { provider: "claude", prompt: "arregla el login" }, "t1");
+  s = applyEvent(s, { kind: "session", session_id: "abc" });
+  s = applyEvent(s, { kind: "tool", name: "Edit", summary: "src/login.ts" });
+  s = applyEvent(s, { kind: "text", text: "Listo." });
+  s = applyEvent(s, { kind: "done", ok: true, error: null, cost_usd: null, duration_ms: 1, tokens: 1, context: { input: 5000, cache: 90000, output: 400, limit: 200000 } });
+  const ts = (s.messages[1] as { ts: number }).ts;
+  expect(cacheLeft(s, ts + 10 * 60_000)!.left).toBe(50 * 60_000);
+  expect(cacheLeft(s, ts + 61 * 60_000)!.left).toBeLessThan(0);
+  expect(cacheLeft({ ...s, usage: { context: { input: 500, cache: 900, output: 40, limit: 200000 } } }, ts)).toBeNull();
+  expect(cacheLeft({ ...s, lastTurn: { provider: "codex", prompt: "x" } }, ts)).toBeNull();
+  expect(turnInput(s, { provider: "claude", prompt: "sigue" }, false).sessionId).toBe("abc");
+  const fresh = turnInput(freshSession(s), { provider: "claude", prompt: "sigue" }, false);
+  expect(fresh.sessionId).toBeUndefined();
+  expect(fresh.history).toContain("Files changed so far: src/login.ts");
+  expect(freshSession(s).usage).toBeUndefined();
 });

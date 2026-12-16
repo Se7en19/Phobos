@@ -213,4 +213,8 @@ export default {
   "Still up{0}? What are we fixing?": ["¿Sigues por aquí{0}? ¿Qué arreglamos?", "还没睡吗{0}？我们要修复什么？", "अभी तक जाग रहे हैं{0}? क्या ठीक करें?", "ما زلت مستيقظًا{0}؟ ماذا نصلح؟"],
   "{0} lines": ["{0} líneas", "{0} 行", "{0} पंक्तियाँ", "{0} أسطر"],
   "Copy message": ["Copiar mensaje", "复制消息", "संदेश कॉपी करें", "نسخ الرسالة"],
+  "The cache expired: your next message re-reads about {0} tokens. A fresh session carries a short summary instead.": ["La caché expiró: tu próximo mensaje vuelve a leer unos {0} tokens. Una sesión nueva lleva un resumen breve en su lugar.", "缓存已过期：你的下一条消息将重新读取约 {0} 个 token。新会话会改为携带简短摘要。", "कैश की अवधि खत्म हो गई: आपका अगला संदेश लगभग {0} टोकन फिर से पढ़ेगा। नया सेशन इसकी जगह एक छोटा सारांश ले जाएगा।", "انتهت صلاحية الذاكرة المؤقتة: ستعيد رسالتك التالية قراءة نحو {0} رمز. الجلسة الجديدة تحمل ملخصًا موجزًا بدلًا من ذلك."],
+  "Continue with a summary": ["Continuar con un resumen", "用摘要继续", "सारांश के साथ जारी रखें", "المتابعة بملخص"],
+  "Cache warm for {0} more min": ["Caché activa {0} min más", "缓存还剩 {0} 分钟", "कैश {0} मिनट और सक्रिय", "الذاكرة المؤقتة نشطة {0} د أخرى"],
+  "Cache expired": ["Caché expirada", "缓存已过期", "कैश की अवधि खत्म", "انتهت صلاحية الذاكرة المؤقتة"],
 };
