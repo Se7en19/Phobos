@@ -297,6 +297,13 @@ fn build_command(bin: std::path::PathBuf, project_path: &str, session_id: Option
     cmd
 }
 
+// Pruning per provider. A new provider gets the same audit: list the tools its CLI loads by default, measure
+// each with `scripts/bench-tokens.py run --candidate`, and drop only those that cut tokens without lowering Pass@1.
+// OpenCode already denies skills and the browser in providers::prepare_opencode_dir; Command Code's -p mode
+// withholds its interactive tools by itself.
+const UNUSED_CODEX_FEATURES: &[&str] = &["apps", "image_generation", "sleep_tool", "goals"];
+const UNUSED_CLAUDE_TOOLS: &str = "CronCreate,CronDelete,CronList,DesignSync,EnterWorktree,ExitWorktree,ListAgents,McpTaskCheck,Monitor,PushNotification,RemoteTrigger,ReportFindings,ScheduleWakeup,SendMessage,TaskStop";
+
 /// Esfuerzo de razonamiento: solo valores conocidos del CLI; cualquier otro se ignora.
 fn effort_level<'a>(effort: Option<&'a str>, allowed: &[&str]) -> Option<&'a str> {
     effort.filter(|level| allowed.contains(level))
@@ -335,12 +342,21 @@ fn build_provider_command_with_mcp(
             };
             cmd = build_command(bin, project_path, session_id, mode, approved.is_some());
             mcp::configure(&mut cmd, provider, project_path, &servers);
+            let mut plugins = false;
             if let Some(config) = approved {
                 let settings = config.claude_settings(query)?;
+                plugins = settings.get("enabledPlugins").is_some();
                 if settings != serde_json::json!({}) {
                     cmd.arg(format!("--settings={settings}"));
                 }
             }
+            // Every loaded tool's definition is resent on every request. These only serve a long-lived
+            // interactive session (cron, worktrees, notifications, agent messaging), and Skill carries the
+            // built-in skill catalog, which Phobos skills don't use. Measured with scripts/bench-tokens.py:
+            // about 10k fewer input tokens a request. MCP tools stay: pruning them cost more, not less.
+            let mut unused = UNUSED_CLAUDE_TOOLS.to_owned();
+            if !plugins { unused.push_str(",Skill"); }
+            cmd.args(["--disallowedTools", &unused]);
             if let Some(model) = model { cmd.arg(format!("--model={model}")); }
             if let Some(level) = effort_level(effort, &["low", "medium", "high", "xhigh", "max"]) { cmd.arg(format!("--effort={level}")); }
             if let Some(dir) = images.first().and_then(|p| p.parent()) { cmd.arg(format!("--add-dir={}", dir.display())); }
@@ -350,6 +366,9 @@ fn build_provider_command_with_mcp(
             cmd.args(["exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules"]);
             // ~/.agents/skills follows $HOME, not CODEX_HOME, so turn the skill list off.
             cmd.args(["--config", "skills.include_instructions=false"]);
+            // Tools a Phobos turn never uses (connector apps, image generation, sleep, goals): about 1.2k fewer
+            // input tokens a request, measured with scripts/bench-tokens.py --provider codex.
+            for feature in UNUSED_CODEX_FEATURES { cmd.args(["--disable", feature]); }
             if access == AgentAccess::Auto {
                 // Codex mantiene workspace-write y revisa las solicitudes de acceso a .git y a la red.
                 cmd.arg("--approve-for-me");
@@ -1351,6 +1370,19 @@ mod tests {
         assert!(untrusted.contains(&"--strict-mcp-config".to_string()));
         assert!(untrusted.contains(&"Write(.mcp.json)".to_string()));
         assert!(!args(true).iter().any(|a| a == "--setting-sources" || a == "--strict-mcp-config" || a == "--disallowedTools"));
+    }
+
+    #[test]
+    fn claude_drops_tools_phobos_never_uses() {
+        let args = |provider| build_provider_command(provider, "cli".into(), ".", "x", None, None, None, AgentAccess::Standard, None, &[])
+            .unwrap().get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let claude = args(ProviderId::Claude);
+        let denied = claude.windows(2).find(|w| w[0] == "--disallowedTools" && w[1].contains("CronCreate")).map(|w| w[1].clone()).unwrap();
+        let denied: Vec<_> = denied.split(',').collect();
+        assert!(denied.contains(&"Skill") && !denied.contains(&"Task") && !denied.iter().any(|t| t.starts_with("mcp__")));
+        let codex = args(ProviderId::Codex);
+        assert!(!codex.iter().any(|a| a.contains("CronCreate")));
+        assert!(codex.windows(2).any(|w| w == ["--disable", "apps"]) && !codex.iter().any(|a| a == "view_image"));
     }
 
     #[test]

@@ -1,0 +1,24 @@
+{"task": "hola", "arm": "cli", "i": 0, "model": "sonnet", "in": 79667, "cw": 77114, "out": 123, "usd": 0.19750507999999997, "modelos": ["haiku", "sonnet"], "turns": 1, "ms": 2765, "ok": true}
+{"task": "hola", "arm": "phobos", "i": 0, "model": "sonnet", "in": 34096, "cw": 32888, "out": 58, "usd": 0.1320856, "modelos": ["haiku", "sonnet"], "turns": 1, "ms": 1214, "ok": true}
+{"task": "hola", "arm": "cli", "i": 1, "model": "sonnet", "in": 79673, "cw": 59480, "out": 559, "usd": 0.010357455, "modelos": ["haiku"], "turns": 1, "ms": 4078, "ok": true}
+{"task": "hola", "arm": "phobos", "i": 1, "model": "sonnet", "in": 34099, "cw": 14560, "out": 23, "usd": 0.0602472, "modelos": ["haiku", "sonnet"], "turns": 1, "ms": 1057, "ok": true}
+{"task": "hola", "arm": "cli", "i": 2, "model": "sonnet", "in": 79663, "cw": 56471, "out": 364, "usd": 0.11763085499999999, "modelos": ["haiku", "sonnet"], "turns": 1, "ms": 3800, "ok": true}
+{"task": "hola", "arm": "phobos", "i": 2, "model": "sonnet", "in": 34097, "cw": 14558, "out": 62, "usd": 0.0606387, "modelos": ["haiku", "sonnet"], "turns": 1, "ms": 1272, "ok": true}
+{"task": "resume", "arm": "cli", "i": 0, "model": "sonnet", "in": 282728, "cw": 61260, "out": 1589, "usd": 0.01307382, "modelos": ["haiku"], "turns": 5, "ms": 12061, "ok": true}
+{"task": "resume", "arm": "phobos", "i": 0, "model": "sonnet", "in": 108580, "cw": 20432, "out": 433, "usd": 0.0946847, "modelos": ["haiku", "sonnet"], "turns": 3, "ms": 5160, "ok": true}
+{"task": "resume", "arm": "cli", "i": 1, "model": "sonnet", "in": 461682, "cw": 70517, "out": 1541, "usd": 0.016145504999999997, "modelos": ["haiku"], "turns": 8, "ms": 15422, "ok": true}
+{"task": "resume", "arm": "phobos", "i": 1, "model": "sonnet", "in": 103398, "cw": 17587, "out": 617, "usd": 0.08321049999999999, "modelos": ["haiku", "sonnet"], "turns": 3, "ms": 5257, "ok": true}
+{"task": "resume", "arm": "cli", "i": 2, "model": "sonnet", "in": 235442, "cw": 59796, "out": 997, "usd": 0.011962945000000001, "modelos": ["haiku"], "turns": 4, "ms": 9629, "ok": true}
+{"task": "resume", "arm": "phobos", "i": 2, "model": "sonnet", "in": 67603, "cw": 15102, "out": 512, "usd": 0.0685437, "modelos": ["haiku", "sonnet"], "turns": 2, "ms": 3446, "ok": true}
+{"task": "proveedores", "arm": "cli", "i": 0, "model": "sonnet", "in": 129395, "cw": 57674, "out": 765, "usd": 0.010578984999999999, "modelos": ["haiku"], "turns": 2, "ms": 6845, "ok": true}
+{"task": "proveedores", "arm": "phobos", "i": 0, "model": "sonnet", "in": 67364, "cw": 14863, "out": 169, "usd": 0.0662002, "modelos": ["haiku", "sonnet"], "turns": 2, "ms": 2768, "ok": true}
+{"task": "proveedores", "arm": "cli", "i": 1, "model": "sonnet", "in": 197507, "cw": 74062, "out": 604, "usd": 0.013563305000000001, "modelos": ["haiku"], "turns": 3, "ms": 6677, "ok": true}
+{"task": "proveedores", "arm": "phobos", "i": 1, "model": "sonnet", "in": 67356, "cw": 14859, "out": 169, "usd": 0.0661838, "modelos": ["haiku", "sonnet"], "turns": 2, "ms": 2740, "ok": true}
+{"task": "proveedores", "arm": "cli", "i": 2, "model": "sonnet", "in": 197498, "cw": 74039, "out": 626, "usd": 0.01357247, "modelos": ["haiku"], "turns": 3, "ms": 6068, "ok": true}
+{"task": "proveedores", "arm": "phobos", "i": 2, "model": "sonnet", "in": 67431, "cw": 14930, "out": 169, "usd": 0.0664682, "modelos": ["haiku", "sonnet"], "turns": 2, "ms": 2755, "ok": true}
+{"task": "limite_mcp", "arm": "cli", "i": 0, "model": "sonnet", "in": 178105, "cw": 57585, "out": 811, "usd": 0.01107696, "modelos": ["haiku"], "turns": 3, "ms": 7422, "ok": true}
+{"task": "limite_mcp", "arm": "phobos", "i": 0, "model": "sonnet", "in": 67407, "cw": 14884, "out": 192, "usd": 0.0664689, "modelos": ["haiku", "sonnet"], "turns": 2, "ms": 3028, "ok": true}
+{"task": "limite_mcp", "arm": "cli", "i": 1, "model": "sonnet", "in": 128950, "cw": 54234, "out": 614, "usd": 0.009865715, "modelos": ["haiku"], "turns": 2, "ms": 6193, "ok": true}
+{"task": "limite_mcp", "arm": "phobos", "i": 1, "model": "sonnet", "in": 67294, "cw": 14770, "out": 162, "usd": 0.06571300000000001, "modelos": ["haiku", "sonnet"], "turns": 2, "ms": 2746, "ok": true}
+{"task": "limite_mcp", "arm": "cli", "i": 2, "model": "sonnet", "in": 178268, "cw": 54695, "out": 960, "usd": 0.010601665000000001, "modelos": ["haiku"], "turns": 3, "ms": 8183, "ok": true}
+{"task": "limite_mcp", "arm": "phobos", "i": 2, "model": "sonnet", "in": 65597, "cw": 15077, "out": 213, "usd": 0.0672506, "modelos": ["haiku", "sonnet"], "turns": 2, "ms": 3126, "ok": true}
