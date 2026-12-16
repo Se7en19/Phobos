@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { applyEvent, cacheLeft, freshSession, chatTitle, emptyChat, expandPastedText, fullText, nextFollowUp, preservesPastedMarkers, projectChats, restoreChats, saveChats, startTurn, turnInput, canSteer, mentionedSkill, timeline } from "./chat";
+import { applyEvent, mapLine, cacheLeft, freshSession, chatTitle, emptyChat, expandPastedText, fullText, nextFollowUp, preservesPastedMarkers, projectChats, restoreChats, saveChats, startTurn, turnInput, canSteer, mentionedSkill, timeline } from "./chat";
 
 test("los chats antiguos y nuevos aparecen en su proyecto, sin mezclar tareas", () => {
   const old = startTurn(emptyChat, { provider: "codex", prompt: "  Chat anterior\ncon detalle  " }, "1");
@@ -220,4 +220,9 @@ test("la caché de Claude vence a la hora y soltar la sesión manda un resumen c
   expect(fresh.sessionId).toBeUndefined();
   expect(fresh.history).toContain("Files changed so far: src/login.ts");
   expect(freshSession(s).usage).toBeUndefined();
+});
+
+test("la línea del mapa funciona con o sin módulos centrales", () => {
+  expect(mapLine([])).toContain("graphify query");
+  expect(mapLine(["a.ts", "b.ts"])).toContain("Main modules: a.ts, b.ts.");
 });

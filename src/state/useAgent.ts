@@ -1,8 +1,8 @@
 import { t, translateError } from "@/state/i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { startTurn as ipcStart, stopTurn, steerTurn, gitCommitPush } from "../ipc";
-import { applyEvent, emptyChat, freshSession, loadChats, saveChats, startTurn, turnInput, nextFollowUp, canSteer, type AgentEvent, type ChatState, type TurnRequest } from "./chat";
+import { startTurn as ipcStart, stopTurn, steerTurn, gitCommitPush, graphStatus, refreshGraph } from "../ipc";
+import { applyEvent, emptyChat, freshSession, mapLine, loadChats, saveChats, startTurn, turnInput, nextFollowUp, canSteer, type AgentEvent, type ChatState, type TurnRequest } from "./chat";
 import { graphAfterTurn } from "./projects";
 import { debug, log } from "./log";
 import { recordTurn } from "./usage";
@@ -119,7 +119,9 @@ export function useAgent() {
       await listener.current;
       if (turn.stopped) throw new Error(t("Turn stopped"));
       const prefs = loadPrefs();
-      await ipcStart({ turnId, projectPath: path, provider: request.provider, model: request.model, effort: request.effort, prompt, history, sessionId, access, trustedFingerprint, skill: request.skill, personalRules: prefs.personalRules, personalMcp: prefs.personalMcp, graphAfterTurn: graphAfterTurn(path), images: request.images });
+      // Una sesión nueva con resumen también recibe cómo orientarse en el código.
+      const hubs = history ? await graphStatus(path).then((status) => status.snapshot?.hubs.slice(0, 5).map((hub) => hub.file) ?? [], () => []) : [];
+      await ipcStart({ turnId, projectPath: path, provider: request.provider, model: request.model, effort: request.effort, prompt, history: history && `${history}\n\n${mapLine(hubs)}`, sessionId, access, trustedFingerprint, skill: request.skill, personalRules: prefs.personalRules, personalMcp: prefs.personalMcp, graphAfterTurn: graphAfterTurn(path), images: request.images });
       if (turn.stopped) await stopTurn(turnId);
     } catch (e) {
       turns.current.delete(turnId);
@@ -152,6 +154,9 @@ export function useAgent() {
   }, []);
 
   const fresh = useCallback((key: string) => {
+    // Quien usa el grafo lo quiere al día cuando empieza la sesión nueva.
+    const path = chatsRef.current[key]?.projectPath;
+    if (path && graphAfterTurn(path)) void refreshGraph(path).catch(() => {});
     setChats((current) => current[key] && !current[key].turnId ? { ...current, [key]: freshSession(current[key]) } : current);
   }, []);
 

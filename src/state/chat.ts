@@ -224,6 +224,10 @@ export function cacheLeft(chat: ChatState, now: number) {
 /** Suelta la sesión: el siguiente mensaje manda un resumen breve (handoff) en vez de releer toda la conversación. */
 export const freshSession = (chat: ChatState): ChatState => ({ ...chat, sessionId: undefined, usage: undefined });
 
+/** Una línea para el chat nuevo: cómo orientarse en el código sin releerlo. Los módulos centrales salen del grafo de Phobos. */
+export const mapLine = (hubs: string[]) =>
+  `Code map: if graphify-out/ exists, run \`graphify query "<question>"\` before grepping or reading whole files.${hubs.length ? ` Main modules: ${hubs.join(", ")}.` : ""}`;
+
 export function turnInput(chat: ChatState, request: TurnRequest, retry: boolean) {
   const { provider, prompt, planPath } = request;
   const sessionId = chat.lastTurn?.provider === provider ? chat.sessionId : undefined;
