@@ -241,8 +241,16 @@ select.tray-chip { max-width: 130px; flex-shrink: 6; min-width: 72px; }
 @keyframes working-orbit { to { offset-distance: 112%; } }
 @keyframes working-dot { 0%, 60%, 100% { opacity: .3; } 30% { opacity: 1; } }
 
-.turn-foot { display: flex; align-items: center; gap: 12px; min-height: 28px; font-size: 12px; color: var(--text-muted); }
-.turn-foot time { margin-left: auto; }
+/* Pie del turno: discreto. Quién respondió y cuánto tardó en una línea tenue; copiar aparece al apuntar al turno. */
+.turn-foot { display: flex; align-items: center; gap: 8px; min-height: 24px; margin-top: -4px; font-size: 11px; line-height: 16px; color: var(--text-muted); }
+.turn-meta { display: flex; align-items: center; min-width: 0; margin-inline-end: auto; opacity: 0.8; }
+.turn-meta > * + *::before { content: "·"; margin-inline: 6px; color: var(--border-strong); }
+.turn-meta > .dot-6 { margin-inline-end: 6px; flex: none; }
+.turn-meta > .dot-6 + span::before { content: none; }
+.turn-meta > .font-mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; }
+.turn-foot .copy-flight:not([data-copied]) { opacity: 0; }
+.turn:is(:hover, :focus-within) .copy-flight, .turn-foot .copy-flight:focus-visible { opacity: 1; }
+@media (hover: none) { .turn-foot .copy-flight { opacity: 1 !important; } }
 
 .pending-steer { display: flex; flex-direction: column; gap: 4px; }
 .pending-steer .message-bubble { background: var(--surface-low); border: 1px dashed var(--border-strong); }

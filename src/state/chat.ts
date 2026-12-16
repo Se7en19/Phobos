@@ -20,7 +20,7 @@ export type Tool = { name: string; summary: string; thought?: boolean; id?: stri
 export type Msg =
   /** text guarda los marcadores [ #n +k]; pasted, su contenido. files e images son rutas. */
   | { role: "user"; text: string; images?: string[]; files?: string[]; pasted?: Record<string, string> }
-  | { role: "assistant"; provider: ProviderId; text: string; tools: Tool[]; status: "streaming" | "done" | "error"; local?: "git"; error?: string; costUsd?: number; durationMs?: number; ts?: number; /** Cortada porque el agente leyó otro mensaje: el turno sigue debajo. */ split?: boolean };
+  | { role: "assistant"; provider: ProviderId; /** El modelo pedido en el turno; sin él (automático) no se muestra. */ model?: string; text: string; tools: Tool[]; status: "streaming" | "done" | "error"; local?: "git"; error?: string; costUsd?: number; durationMs?: number; ts?: number; /** Cortada porque el agente leyó otro mensaje: el turno sigue debajo. */ split?: boolean };
 
 /** shown: lo que el chat muestra del turno (texto con marcadores y archivos), no lo que recibe el CLI. */
 export type Shown = { text: string; files: string[]; pasted: Record<string, string> };
@@ -90,7 +90,7 @@ export function startTurn(s: ChatState, request: TurnRequest, turnId: string, lo
     usage: local || s.lastTurn?.provider === request.provider ? s.usage : undefined,
     followUps: followUpId ? s.followUps?.filter((item) => item.id !== followUpId) : s.followUps,
     sessionId: s.lastTurn?.provider === request.provider ? s.sessionId : undefined,
-    messages: [...s.messages, userMsg(request), { role: "assistant", provider: request.provider, text: "", tools: [], status: "streaming", local }],
+    messages: [...s.messages, userMsg(request), { role: "assistant", provider: request.provider, model: request.model, text: "", tools: [], status: "streaming", local }],
   };
 }
 

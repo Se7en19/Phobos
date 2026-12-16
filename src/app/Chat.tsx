@@ -111,10 +111,12 @@ function Assistant({ m, access, onRetry }: { access: AgentAccess; m: Extract<Msg
       )}
       {!streaming && !m.split && (
         <footer className="turn-foot">
-          {answer && <CopyFlight size="xs" label={false} value={answer} from={turn} aria-label={t("Copy response")} />}
-          <span className="provider-chip">{m.local === "git" ? "Phobos Git" : <><span className="dot-6" style={{ background: providerColor(m.provider) }} /><span>{providerNames[m.provider]}</span></>}</span>
-          {m.durationMs !== undefined && <span className="tabular-nums">{fmtSecs(m.durationMs)}</span>}
+          <span className="turn-meta">
+            {m.local === "git" ? "Phobos Git" : <><span className="dot-6" style={{ background: providerColor(m.provider) }} /><span>{providerNames[m.provider]}</span>{m.model && <span className="font-mono">{m.model}</span>}</>}
+            {m.durationMs !== undefined && <span className="tabular-nums">{fmtSecs(m.durationMs)}</span>}
+          </span>
           {m.ts !== undefined && <time className="tabular-nums" dateTime={new Date(m.ts).toISOString()}>{new Date(m.ts).toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit", hour12: timeFormat === "system" ? undefined : timeFormat === "12h" })}</time>}
+          {answer && <CopyFlight size="xs" label={false} value={answer} from={turn} aria-label={t("Copy response")} />}
         </footer>
       )}
     </div>
