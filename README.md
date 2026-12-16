@@ -46,6 +46,8 @@ Frente al CLI recién instalado, Phobos ahorra un 32 % de entrada y un 52 % de c
 
 También probamos un brazo intermedio, la carpeta propia de Phobos sin la poda de herramientas: el aislamiento solo ahorra entre −50 % y −58 % de entrada, y la poda quita otro 32 % a 34 % encima.
 
+Phobos también aprende del proyecto sin llamar a ningún modelo. Si un comando falla porque no existe aquí y una variante funciona en el mismo turno (`pytest`, luego `python3 -m pytest`), lo anota. Cuando tres turnos coinciden, se lo dice al agente al inicio de cada chat nuevo, y lo olvida si el comando simple vuelve a funcionar. Lo aprendido se ve y se borra desde la página del proyecto. Para medirlo, la suite `facts` quita `pytest` del PATH y compara Phobos con y sin ese aviso (3 corridas por tarea, Pass@1 de 3/3 en ambos): con el aviso la entrada baja un 54 % y el costo equivalente un 29 %, y los turnos pasan de 5 y 7 a 2 y 3. Es el mejor caso, porque el hecho es justo el que hacía falta. Cuando un proyecto no tiene ese tipo de tropiezo, no ahorra nada. Aparte, si un turno repite tres veces la misma llamada fallida, Phobos añade un aviso una sola vez. Solo avisa y no lo hemos medido.
+
 Todavía no medimos VS Code en vivo. Usa el mismo motor y el mismo `~/.claude` que el CLI, pero no hay una comparación directa.
 
 Phobos no carga tu configuración personal y, en cada turno, quita las herramientas que una conversación suya no usa. Sus definiciones se reenvían en cada petición. En Claude son las tareas programadas, los worktrees, las notificaciones, la mensajería entre agentes y el catálogo de skills integradas cuando no hay plugins activos: unos 10.000 tokens por petición. En Codex son las apps conectadas, la generación de imágenes, `sleep` y los objetivos: unos 1.200. OpenCode ya corre sin skills ni navegador, y el modo sin interfaz de Command Code retiene sus herramientas interactivas por sí mismo; a esos dos todavía no los hemos medido.
@@ -55,7 +57,7 @@ Las cifras valen para estas tareas cortas y para una conversación de 6 turnos. 
 ```bash
 python3 scripts/bench-tokens.py history                     # cold start de tus sesiones de Claude, sin gastar cuota
 python3 scripts/bench-tokens.py run -n 3                    # A/B en vivo con Claude; gasta cuota de tu suscripción
-python3 scripts/bench-tokens.py run -n 3 --suite edit       # arreglos verificados con pruebas (también: --suite chat)
+python3 scripts/bench-tokens.py run -n 3 --suite edit       # arreglos verificados con pruebas (también: --suite chat, --suite facts)
 python3 scripts/bench-tokens.py run -n 3 --provider codex   # lo mismo con Codex
 python3 scripts/bench-tokens.py report bench/<archivo>.jsonl  # rehace la tabla de una corrida guardada
 ```

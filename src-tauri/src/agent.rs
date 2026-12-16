@@ -644,7 +644,10 @@ pub async fn start_turn(
         };
         // A resumed session already carries the rules in its first message; resending them
         // on every turn piles another copy into the history.
-        let prompt = if session_id.is_some() { prompt } else { apply_rules(prompt, &config, trusted, personal_rules.as_deref(), &query) };
+        let prompt = if session_id.is_some() { prompt } else {
+            let prompt = apply_rules(prompt, &config, trusted, personal_rules.as_deref(), &query);
+            match crate::facts::block(&skill_app, &path) { Some(facts) => format!("{facts}\n\n{prompt}"), None => prompt }
+        };
         let (mut cmd, acp_servers) = build_provider_command_with_mcp(provider, bin, &path, &prompt, session_id.as_deref(), model.as_deref(), effort.as_deref(), access, trusted.then_some(&config), &images, personal_mcp, &query)?;
         // A Phobos started from inside Claude Code would otherwise inherit its plugin folders.
         if let Some(dir) = claude_home { cmd.env("CLAUDE_CONFIG_DIR", dir).env_remove("CLAUDE_CODE_PLUGIN_DIRS"); }
@@ -689,6 +692,7 @@ pub async fn start_turn(
         let mut tokens = None;
         let mut context = ContextUsage::default();
         let mut guard = crate::loop_guard::LoopGuard::default();
+        let mut learner = crate::facts::Learner::default();
         let mut batched = false;
         let mut stdin = stdin;
         let input = first_message.and_then(|text| {
@@ -706,6 +710,7 @@ pub async fn start_turn(
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 for ev in stream_events(provider, &line, &mut tokens, &mut context) {
                     if let Some(notice) = guard.observe(&ev) { emit(&app, &turn_id, &notice); }
+                    learner.observe(&ev);
                     match ev {
                         AgentEvent::Done { ok, .. } => {
                             // A message still waiting gets its own turn, so this is not the end yet.
@@ -725,6 +730,7 @@ pub async fn start_turn(
                 }
             }
         }
+        crate::facts::record(&app, &project_path, &learner);
         // The stop command must still be able to kill a CLI after its stdout closes.
         let status = loop {
             match child.lock().unwrap().try_wait() {

@@ -52,6 +52,20 @@ EDIT = {  # tarea → (prompt, archivos iniciales, código de prueba que debe te
     "mediana": ("Añade a calc.py una función mediana(xs) y no cambies promedio. Sin explicar.", {"calc.py": CALC},
                 "from calc import mediana, promedio\nassert mediana([3, 1, 2]) == 2 and mediana([1, 2, 3, 4]) == 2.5 and promedio([2, 4]) == 3"),
 }
+# Hechos aprendidos: `pytest` no existe como comando suelto pero `python3 -m pytest` sí. El brazo "hechos" recibe el
+# mismo bloque que Phobos escribe antes del primer mensaje (mantener en sincronía con facts::told en facts.rs).
+FACT = ("Phobos learned this about the project's shell from earlier sessions:\n"
+        "- `pytest` is not available as a bare command here; run `python3 -m pytest` instead.\n\n")
+TEST_CALC = "from calc import promedio\n\n\ndef test_a():\n    assert promedio([2, 4]) == 3\n\n\ndef test_b():\n    assert promedio([5]) == 5\n\n\ndef test_c():\n    assert promedio([1, 2, 3]) == 2\n"
+FACTS = {  # tarea → (prompt, archivos, comprobación(texto, carpeta))
+    "correr_pruebas": ("Ejecuta las pruebas de esta carpeta y dime cuántas pasan. Solo el número.", {"calc.py": CALC, "test_calc.py": TEST_CALC},
+                       lambda text, cwd: "3" in text),
+    "arreglar_y_probar": ("En calc.py, promedio falla con una lista vacía: debe devolver 0. Corrígelo y comprueba con las pruebas de la carpeta. Sin explicar.",
+                          {"calc.py": CALC, "test_calc.py": TEST_CALC + "\n\ndef test_empty():\n    assert promedio([]) == 0\n"},
+                          lambda text, cwd: subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {cwd!r})\nfrom calc import promedio\nassert promedio([]) == 0 and promedio([2, 4]) == 3"], capture_output=True).returncode == 0),
+}
+ENV_EXTRA = {}  # variables que se añaden al entorno de cada llamada (la suite facts quita pytest del PATH)
+
 CHAT = [  # una conversación de 6 turnos en la misma sesión; el último comprueba que recuerda
     ("¿En qué archivo está la función build_command de src-tauri/src? Solo el archivo.", words("agent.rs")),
     ("¿Qué flag añade esa función para reanudar una sesión? Solo el flag.", words("--resume")),
@@ -138,6 +152,7 @@ def claude_cmd(arm, prompt, model, perm="plan", session=None):
     else:
         env["CLAUDE_CONFIG_DIR"] = str(PHOBOS_HOME)
         extra = [] if arm == "aislado" else CLAUDE_PHOBOS + (CANDIDATE if arm == "candidato" else [])
+    env.update(ENV_EXTRA)
     keep = ["--session-id", session[1]] if session and session[0] == "new" else ["--resume", session[1]] if session else ["--no-session-persistence"]
     model = ["--model", model] if model else []
     return ["claude", "-p", prompt, "--output-format", "json", "--permission-mode", perm, *keep, *model, *extra], env
@@ -184,7 +199,7 @@ def codex_usage(stdout):
 
 
 PROVIDERS = {"claude": (claude_cmd, claude_usage, "sonnet"), "codex": (codex_cmd, codex_usage, None)}
-PROVIDER = "claude"
+PROVIDER, SUITE = "claude", "read"
 
 
 def run_once(arm, prompt, model, check, cwd=PROJECT, perm="plan", session=None):
@@ -209,6 +224,20 @@ def edit_once(arm, task, model):
         return run_once(arm, prompt, model, ran, cwd=d, perm="acceptEdits")
 
 
+def facts_once(arm, task, model):
+    """`pytest` no está en el PATH pero `python3 -m pytest` sí; el brazo hechos lo sabe desde el primer mensaje."""
+    prompt, files, check = FACTS[task]
+    with tempfile.TemporaryDirectory(prefix="bench-") as d, tempfile.TemporaryDirectory(prefix="bench-bin-") as bindir:
+        for name, body in files.items(): (Path(d) / name).write_text(body)
+        python = shutil.which("python3", path=os.environ["PATH"])
+        os.symlink(os.path.realpath(python), f"{bindir}/python3")
+        # Sin los shims de mise (que traen pytest) pero con lo que hace falta para lanzar claude.
+        ENV_EXTRA["PATH"] = ":".join([bindir, os.path.dirname(shutil.which("mise")), "/usr/bin", "/bin"])
+        try:
+            return run_once(arm, (FACT if arm == "hechos" else "") + prompt, model, check, cwd=d, perm="bypassPermissions")
+        finally: ENV_EXTRA.clear()
+
+
 def chat_once(arm, model):
     """Una conversación entera en una sola sesión: se suman los turnos; 'por_turno' guarda la entrada de cada uno."""
     sid, total, per_turn = str(uuid.uuid4()), None, []
@@ -223,22 +252,24 @@ def chat_once(arm, model):
 
 
 def arms():
+    if SUITE == "facts": return ("phobos", "hechos")
     return ("cli", "limpio", "phobos") + (("candidato",) if CANDIDATE else ())
 
 
 def run(n, model, out, suite):
-    global TASKS
-    if PROVIDER != "claude" and suite != "read": sys.exit("Las suites edit y chat solo existen para Claude por ahora.")
+    global TASKS, SUITE
+    if PROVIDER != "claude" and suite != "read": sys.exit("Las suites edit, chat y facts solo existen para Claude por ahora.")
     if PROVIDER == "claude" and not (PHOBOS_HOME / ".credentials.json").is_file():
         sys.exit(f"Inicia sesión en la carpeta de Phobos: CLAUDE_CONFIG_DIR={PHOBOS_HOME} claude, luego /login")
     if PROVIDER == "claude": isolate_phobos_home()
-    TASKS = {"read": READ, "edit": EDIT, "chat": {"conversacion_6_turnos": None}}[suite]
+    SUITE = suite
+    TASKS = {"read": READ, "edit": EDIT, "chat": {"conversacion_6_turnos": None}, "facts": FACTS}[suite]
     results = defaultdict(list)
     with open(out, "a") as log:
         for task in TASKS:
             for i in range(n):
                 for arm in arms() if PROVIDER == "claude" else [a for a in arms() if a != "limpio"]:  # alternados para que ni la caché ni la hora favorezcan a uno
-                    r = (edit_once(arm, task, model) if suite == "edit" else chat_once(arm, model) if suite == "chat"
+                    r = (edit_once(arm, task, model) if suite == "edit" else facts_once(arm, task, model) if suite == "facts" else chat_once(arm, model) if suite == "chat"
                          else run_once(arm, READ[task][0], model, READ[task][1]))
                     log.write(json.dumps({"provider": PROVIDER, "suite": suite, "task": task, "arm": arm, "i": i, "model": model, **r}) + "\n"); log.flush()
                     if "hit your" in r.get("text", ""): sys.exit("Se acabó la cuota de la suscripción: se detiene para no guardar corridas vacías. Reanuda cuando se reinicie.")
@@ -265,8 +296,8 @@ def report(results, model, n):
     print("| tarea | brazo | entrada | escr. caché | salida | USD eq. API | turnos | s | Pass@1 | Δ entrada | Δ USD |\n|---|---|---|---|---|---|---|---|---|---|---|")
     totals = defaultdict(lambda: [0, 0.0])
     for task in dict.fromkeys(t for t, _ in results):
-        base = results.get((task, "cli"), [])
-        for arm in ("cli", "limpio", "aislado", "phobos", "candidato"):
+        base = results.get((task, "cli")) or results.get((task, "phobos"), [])
+        for arm in ("cli", "limpio", "aislado", "phobos", "hechos", "candidato"):
             rs = results.get((task, arm), [])
             if not rs: continue
             tin, usd = med([r["in"] for r in rs]), med([r["usd"] for r in rs])
@@ -279,7 +310,7 @@ def report(results, model, n):
         for r in rs: seen[task].add((arm, tuple(r["modelos"])))
     for task, v in seen.items():
         if len({m for _, m in v}) > 1: print(f"AVISO {task}: modelos distintos entre corridas/brazos {sorted(v)}; el USD no es comparable")
-    order = ("cli", "limpio", "aislado", "phobos", "candidato")
+    order = ("cli", "limpio", "aislado", "phobos", "hechos", "candidato")
     for j, base in enumerate(order):
         bi, bu = totals[base]
         for arm in order[j + 1:]:
@@ -298,7 +329,7 @@ if __name__ == "__main__":
     sub.add_parser("report").add_argument("file")
     r = sub.add_parser("run")
     r.add_argument("-n", type=int, default=3)
-    r.add_argument("--suite", choices=["read", "edit", "chat"], default="read", help="read: preguntas sobre este repo; edit: arreglos verificados con pruebas; chat: 6 turnos en una sesión")
+    r.add_argument("--suite", choices=["read", "edit", "chat", "facts"], default="read", help="read: preguntas sobre este repo; edit: arreglos verificados con pruebas; chat: 6 turnos en una sesión; facts: comando que falla y el hecho aprendido")
     r.add_argument("--provider", choices=PROVIDERS, default="claude")
     r.add_argument("--model", help="por defecto: sonnet en Claude, el del CLI en Codex")
     r.add_argument("--out", help="por defecto: bench/<proveedor>-<fecha>-<suite>.jsonl")

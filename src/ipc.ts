@@ -95,6 +95,10 @@ export type GraphStatus = {
   snapshot: { nodes: number; edges: number; updated_at: number; hubs: { label: string; file: string; connections: number }[] } | null;
 };
 export const graphStatus = (project: string) => invoke<GraphStatus>("graph_status", { project });
+export type Fact = { bare: string; instead: string; confirmed: number };
+/** Lo que Phobos aprendió del shell del proyecto: se cuenta desde 3 confirmaciones. */
+export const factsList = (project: string) => invoke<Fact[]>("facts_list", { project });
+export const factsForget = (project: string) => invoke<void>("facts_forget", { project });
 export const refreshGraph = (project: string) => invoke<void>("graph_refresh", { project });
 export type GraphNode = { label: string; file: string; community: number; x: number; y: number; degree: number };
 /** El grafo del proyecto con su disposición ya calculada en Rust, y los nodos que nombra cada búsqueda. */

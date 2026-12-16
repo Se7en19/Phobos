@@ -12,3 +12,4 @@ Cada línea es una corrida: proveedor, tarea, brazo (`cli` es el CLI oficial con
 | `claude-2026-12-15-edit.jsonl` | Edición, 3 arreglos verificados con una prueba: CLI, aislado y Phobos |
 | `claude-2026-12-15-chat.jsonl` | Conversación de 6 turnos en una sesión: CLI, aislado y Phobos |
 | `claude-2026-12-16-read-limpio.jsonl` | Lectura, 4 tareas, 3 corridas: CLI con la configuración del autor, CLI recién instalado (`limpio`) y Phobos |
+| `claude-2026-12-16-facts.jsonl` | Hechos aprendidos: `pytest` fuera del PATH, Phobos con y sin el aviso (`hechos`) |

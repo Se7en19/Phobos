@@ -5,8 +5,8 @@ import { Icon } from "../ui/Icon";
 import type { IconName } from "../ui/icons";
 import { NoProject, Section, Toggle } from "./ProjectSettings";
 import {
-  appInfo, graphStatus, isReady, listFiles, openAppFolder, providerColor, providerNames, refreshGraph, terminalShells,
-  type AppInfo, type GraphStatus, type ProviderId, type ProviderStatus,
+  appInfo, factsForget, factsList, graphStatus, isReady, listFiles, openAppFolder, providerColor, providerNames, refreshGraph, terminalShells,
+  type AppInfo, type Fact, type GraphStatus, type ProviderId, type ProviderStatus,
 } from "../ipc";
 import { effortsFor, useModelCatalog } from "./ModelPicker";
 import { COMMANDS, resetPrefs, updatePrefs, usePrefs, type Effort, type ModelPref, type Prefs } from "../state/prefs";
@@ -51,6 +51,15 @@ function Setting({ title, hint, children }: { title: string; hint: string; child
       {children}
     </div>
   );
+}
+
+function useFacts(project?: string) {
+  const [facts, setFacts] = useState<Fact[]>([]);
+  useEffect(() => {
+    setFacts([]);
+    if (project) void factsList(project).then(setFacts, () => {});
+  }, [project]);
+  return [facts, setFacts] as const;
 }
 
 function useGraph(project?: string) {
@@ -314,6 +323,7 @@ const STACK: [string, string][] = [
 export function ProjectPage({ projectPath, projectName, pickFolder, user }: PageProps) {
   const [stack, setStack] = useState<string[] | null>(null);
   const [graph, setGraph] = useGraph(projectPath);
+  const [facts, setFacts] = useFacts(projectPath);
   const [error, setError] = useState("");
   useEffect(() => {
     setStack(null);
@@ -362,6 +372,22 @@ export function ProjectPage({ projectPath, projectName, pickFolder, user }: Page
           {graph?.running ? t("Indexing…") : t("Rebuild graph")}
         </button>
       </section>
+      {facts.length > 0 && (
+        <section className="card" style={{ padding: 16, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>
+            <span style={{ fontSize: 13, fontWeight: 500 }}>{t("Learned about this project")}</span>
+            {facts.map((f) => (
+              <div key={f.bare + f.instead} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <span className="font-mono" style={{ fontSize: 12 }}>{f.bare} → {f.instead}</span>
+                <span className="badge tabular-nums">{f.confirmed >= 3 ? t("Told to new chats") : t("Learning {0}/3", f.confirmed)}</span>
+              </div>
+            ))}
+            <span style={muted}>{t("From commands that failed because they don’t exist here, then worked another way. It stops telling a fact once the plain command works.")}</span>
+          </div>
+          <button type="button" className="btn btn-secondary" style={{ flexShrink: 0 }}
+            onClick={() => { void factsForget(projectPath).then(() => setFacts([])); }}>{t("Forget")}</button>
+        </section>
+      )}
     </Section>
   );
 }

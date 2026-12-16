@@ -5,6 +5,7 @@ mod attachments;
 mod claude_input;
 mod checkpoint;
 mod editor;
+mod facts;
 mod graph;
 mod search;
 mod hooks;
@@ -70,6 +71,8 @@ pub fn run() {
             graph::graph_status,
             graph::graph_refresh,
             graph::graph_view,
+            facts::facts_list,
+            facts::facts_forget,
             terminal::terminal_shells,
             terminal::terminal_start,
             terminal::terminal_read,

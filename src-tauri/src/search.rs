@@ -34,7 +34,7 @@ pub fn classify(tool: &str, input: &Value) -> Option<Search> {
 
 // ponytail: a small shell splitter, no crate; it ignores escapes and substitutions, which is enough
 // to name the program at the head of each statement.
-fn words(statement: &str) -> Vec<String> {
+pub fn words(statement: &str) -> Vec<String> {
     let (mut out, mut cur, mut quote) = (Vec::new(), String::new(), None);
     for c in statement.chars() {
         match (quote, c) {
