@@ -64,6 +64,7 @@ FACTS = {  # tarea → (prompt, archivos, comprobación(texto, carpeta))
                           {"calc.py": CALC, "test_calc.py": TEST_CALC + "\n\ndef test_empty():\n    assert promedio([]) == 0\n"},
                           lambda text, cwd: subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {cwd!r})\nfrom calc import promedio\nassert promedio([]) == 0 and promedio([2, 4]) == 3"], capture_output=True).returncode == 0),
 }
+ARGS_EXTRA = []  # flags extra del CLI para una suite
 ENV_EXTRA = {}  # variables que se añaden al entorno de cada llamada (la suite facts quita pytest del PATH)
 
 CHAT = [  # una conversación de 6 turnos en la misma sesión; el último comprueba que recuerda
@@ -155,7 +156,7 @@ def claude_cmd(arm, prompt, model, perm="plan", session=None):
     env.update(ENV_EXTRA)
     keep = ["--session-id", session[1]] if session and session[0] == "new" else ["--resume", session[1]] if session else ["--no-session-persistence"]
     model = ["--model", model] if model else []
-    return ["claude", "-p", prompt, "--output-format", "json", "--permission-mode", perm, *keep, *model, *extra], env
+    return ["claude", "-p", prompt, "--output-format", "json", "--permission-mode", perm, *keep, *model, *extra, *ARGS_EXTRA], env
 
 
 def claude_usage(stdout):
@@ -233,9 +234,11 @@ def facts_once(arm, task, model):
         os.symlink(os.path.realpath(python), f"{bindir}/python3")
         # Sin los shims de mise (que traen pytest) pero con lo que hace falta para lanzar claude.
         ENV_EXTRA["PATH"] = ":".join([bindir, os.path.dirname(shutil.which("mise")), "/usr/bin", "/bin"])
+        # Solo lo que la tarea necesita: editar en la carpeta temporal y correr pruebas, sin permisos abiertos.
+        ARGS_EXTRA[:] = ["--allowedTools", "Bash(pytest:*),Bash(python3 -m pytest:*),Bash(python -m pytest:*),Bash(ls:*)"]
         try:
-            return run_once(arm, (FACT if arm == "hechos" else "") + prompt, model, check, cwd=d, perm="bypassPermissions")
-        finally: ENV_EXTRA.clear()
+            return run_once(arm, (FACT if arm == "hechos" else "") + prompt, model, check, cwd=d, perm="acceptEdits")
+        finally: ENV_EXTRA.clear(); ARGS_EXTRA.clear()
 
 
 def chat_once(arm, model):

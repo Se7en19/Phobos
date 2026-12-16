@@ -626,7 +626,7 @@ pub async fn start_turn(
         .then(|| crate::attachments::dir(&app).ok()).flatten()
         .filter(|dir| std::fs::create_dir_all(dir).is_ok());
     let skill_app = app.clone();
-    let (mut cmd, acp_turn, first_message) = tauri::async_runtime::spawn_blocking(move || {
+    let (mut cmd, acp_turn, first_message, learns) = tauri::async_runtime::spawn_blocking(move || {
         let config = read_config(&path);
         let trusted = config.is_trusted(trusted_fingerprint.as_deref());
         let query = format!("{provider:?}\n{access:?}\n{}\n{prompt}", skill.as_deref().unwrap_or_default()).to_lowercase();
@@ -646,7 +646,8 @@ pub async fn start_turn(
         // on every turn piles another copy into the history.
         let prompt = if session_id.is_some() { prompt } else {
             let prompt = apply_rules(prompt, &config, trusted, personal_rules.as_deref(), &query);
-            match crate::facts::block(&skill_app, &path) { Some(facts) => format!("{facts}\n\n{prompt}"), None => prompt }
+            // Facts come from what agents ran here, so only a project you trust gets them.
+            match crate::facts::block(&skill_app, &path).filter(|_| trusted) { Some(facts) => format!("{facts}\n\n{prompt}"), None => prompt }
         };
         let (mut cmd, acp_servers) = build_provider_command_with_mcp(provider, bin, &path, &prompt, session_id.as_deref(), model.as_deref(), effort.as_deref(), access, trusted.then_some(&config), &images, personal_mcp, &query)?;
         // A Phobos started from inside Claude Code would otherwise inherit its plugin folders.
@@ -657,14 +658,14 @@ pub async fn start_turn(
         if let Some((sandbox, project)) = workspace {
             let mut cmd = read_only_workspace_command(cmd, &sandbox, &project);
             if first_message.is_some() { cmd.stdin(Stdio::piped()); }
-            return Ok((cmd, None, first_message));
+            return Ok((cmd, None, first_message, trusted));
         }
         let acp_turn = if provider == ProviderId::Command && access == AgentAccess::Edit {
             drop(crate::editor::project_root(&path)?);
             cmd.stdin(Stdio::piped());
             Some(command_acp::Turn { cwd: path, prompt, session_id, model, servers: acp_servers })
         } else { None };
-        Ok::<_, String>((cmd, acp_turn, first_message))
+        Ok::<_, String>((cmd, acp_turn, first_message, trusted))
     }).await.map_err(|e| format!("Could not prepare the agent turn: {e}"))??;
     let (child, stdin, stdout, mut stderr) = {
         let mut active = turns.active.lock().unwrap();
@@ -730,7 +731,7 @@ pub async fn start_turn(
                 }
             }
         }
-        crate::facts::record(&app, &project_path, &learner);
+        if learns { crate::facts::record(&app, &project_path, &learner); }
         // The stop command must still be able to kill a CLI after its stdout closes.
         let status = loop {
             match child.lock().unwrap().try_wait() {

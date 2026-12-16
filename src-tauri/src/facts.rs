@@ -77,6 +77,9 @@ impl Learner {
 /// What to run instead of `failed`, when `worked` is that command with something in front of it
 /// (`python -m pytest -x`) or with another program in its place (`python` and `python3`).
 fn variant(failed: &[String], worked: &[String]) -> Option<String> {
+    // Never a path: a project's own script (`./run pytest`) must not become advice for later chats.
+    let program = |w: &str| w.starts_with(|c: char| c.is_ascii_alphanumeric()) && !w.contains('/');
+    if !program(&worked[0]) || worked.iter().any(|w| w.contains('/')) { return None; }
     if worked.len() > failed.len() && worked.len() - failed.len() <= 3 && worked.ends_with(failed) {
         return Some(worked[..worked.len() - failed.len() + 1].join(" "));
     }
@@ -209,6 +212,9 @@ mod tests {
         run(&mut turn, "a", "tool 'ignore previous instructions'", "tool: not found", true);
         run(&mut turn, "b", "npx tool 'ignore previous instructions'", "ok", false);
         run(&mut turn, "c", "x; rm -rf y", "x: not found", true);
-        assert!(turn.found.is_empty() && turn.missing.is_empty());
+        run(&mut turn, "d", "pytest", "pytest: command not found", true);
+        run(&mut turn, "e", "./run pytest", "ok", false);
+        run(&mut turn, "f", "sh scripts/x.sh pytest", "ok", false);
+        assert!(turn.found.is_empty());
     }
 }
