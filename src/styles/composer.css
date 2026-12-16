@@ -160,7 +160,14 @@ select.tray-chip { max-width: 130px; flex-shrink: 6; min-width: 72px; }
 
 /* Markdown y cursor del último fragmento. */
 .message-markdown { min-width: 0; width: 100%; font-size: 14px; line-height: 22px; overflow-wrap: anywhere; }
-.message-bubble { width: 100%; background: var(--surface-high); padding: 8px 12px; border-radius: 10px; }
+.message-bubble { width: 100%; background: var(--surface-low); border: 1px solid var(--border-strong); padding: 8px 40px 8px 12px; border-radius: 12px; }
+/* El botón de copiar aparece al apuntar al mensaje o al enfocarlo; sin puntero, siempre visible. */
+.user-card { position: relative; }
+.user-card > .copy-flight { position: absolute; top: 6px; inset-inline-end: 6px; }
+@media (hover: hover) {
+  .user-card > .copy-flight:not(:focus-visible, [data-copied]) { opacity: 0; }
+  .user-card:is(:hover, :focus-within) > .copy-flight { opacity: 1; }
+}
 .message-markdown :is(p, ul, ol, blockquote, .message-table, .code-block, .katex-display) { margin: 12px 0; }
 .message-markdown :is(h1, h2, h3, h4, h5, h6) { margin: 20px 0 6px; color: var(--text-primary); font-size: 14px; font-weight: 600; line-height: 22px; }
 .message-markdown h1 { font-size: 19px; line-height: 28px; letter-spacing: -.015em; }
@@ -223,13 +230,15 @@ select.tray-chip { max-width: 130px; flex-shrink: 6; min-width: 72px; }
 .tool-thought p { margin: 6px 0 0 20px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-secondary); }
 
 .working { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); }
-.working-dots { display: inline-flex; gap: 3px; }
-.working-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--accent); }
+/* La luna de Phobos rodea el planeta mientras el agente trabaja; en reposo, queda en su sitio. */
+.working-orbit { position: relative; flex: none; width: 20px; height: 20px; rotate: -24deg; }
+.working-orbit::before { content: ""; position: absolute; inset: 5px; border-radius: 50%; background: radial-gradient(circle at 48% 24%, #fff9ef, #8791a4 55%, #252c3c); }
+.working-orbit::after { content: ""; position: absolute; inset: 6px -0.5px; border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 50%; }
+.working-orbit i { position: absolute; left: 0; top: 0; width: 5px; height: 5px; background: var(--accent); clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); offset-path: path("M 0.5 10 a 9.5 4 0 1 0 19 0 a 9.5 4 0 1 0 -19 0"); offset-distance: 12%; }
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-reduce-motion]) .working-dots i { animation: working-dot 1.2s ease-in-out infinite; }
-  :root:not([data-reduce-motion]) .working-dots i:nth-child(2) { animation-delay: .15s; }
-  :root:not([data-reduce-motion]) .working-dots i:nth-child(3) { animation-delay: .3s; }
+  :root:not([data-reduce-motion]) .working-orbit i { animation: working-orbit 2.4s linear infinite; }
 }
+@keyframes working-orbit { to { offset-distance: 112%; } }
 @keyframes working-dot { 0%, 60%, 100% { opacity: .3; } 30% { opacity: 1; } }
 
 .turn-foot { display: flex; align-items: center; gap: 12px; min-height: 28px; font-size: 12px; color: var(--text-muted); }
@@ -239,5 +248,14 @@ select.tray-chip { max-width: 130px; flex-shrink: 6; min-width: 72px; }
 .pending-steer .message-bubble { background: var(--surface-low); border: 1px dashed var(--border-strong); }
 .pending-steer > small { font-size: 12px; color: var(--text-muted); }
 
-.context-meter { margin-inline-start: auto; width: min(384px, 60%); }
+.context-meter { position: relative; margin-inline-start: auto; }
 [data-slot="diff-viewer"] { margin-block: 12px; }
+
+/* CopyFlight: copiar mostrando la copia. El tamaño y los colores son los de Phobos. */
+.copy-flight { text-align: start; display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); font: 500 12px/16px var(--font-sans); white-space: nowrap; user-select: none; cursor: pointer; }
+.copy-flight svg { width: 14px; height: 14px; }
+.copy-flight[data-size="xs"] { height: 24px; }
+.copy-flight[data-icon-only] { width: 28px; padding: 0; }
+.copy-flight[data-icon-only][data-size="xs"] { width: 24px; }
+.copy-flight:hover, .copy-flight[data-copied] { background: var(--surface-highest); color: var(--text-primary); }
+.code-head .copy-flight { font: 11px/16px var(--font-mono); }

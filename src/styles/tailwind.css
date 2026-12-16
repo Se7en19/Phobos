@@ -6,12 +6,11 @@
 
 /* These registry components expect Tailwind's reset and 16px rem sizing. Keep it local. */
 @layer base {
-  :where(.context-meter, [data-slot="diff-viewer"]) {
+  :where([data-slot="diff-viewer"]) {
     --spacing: 4px;
     --text-xs: 12px;
     --text-sm: 14px;
   }
-  :where(.context-meter, [data-slot="diff-viewer"]) * { margin: 0; padding: 0; border: 0 solid; }
-  :where(.context-meter, [data-slot="diff-viewer"]) button { background: transparent; color: inherit; font: inherit; cursor: pointer; }
-  .context-meter ul { list-style: none; }
+  :where([data-slot="diff-viewer"]) * { margin: 0; padding: 0; border: 0 solid; }
+  :where([data-slot="diff-viewer"]) button { background: transparent; color: inherit; font: inherit; cursor: pointer; }
 }

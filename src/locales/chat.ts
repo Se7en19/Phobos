@@ -211,4 +211,6 @@ export default {
   "What's next for {0}?": ["¿Qué sigue para {0}?", "{0} 接下来做什么？", "{0} के लिए अगला कदम क्या है?", "ما الخطوة التالية في {0}؟", "¿Cuál es el siguiente paso para {0}?"],
   "Back in {0}{1}. Where were we?": ["Volvemos a {0}{1}. ¿En qué nos quedamos?", "又回到 {0} 了{1}。上次做到哪儿了？", "फिर से {0} में हैं{1}। कहाँ रुके थे?", "عدنا إلى {0}{1}. أين توقفنا؟", "Volvemos a {0}{1}. ¿Por dónde íbamos?"],
   "Still up{0}? What are we fixing?": ["¿Sigues por aquí{0}? ¿Qué arreglamos?", "还没睡吗{0}？我们要修复什么？", "अभी तक जाग रहे हैं{0}? क्या ठीक करें?", "ما زلت مستيقظًا{0}؟ ماذا نصلح؟"],
+  "{0} lines": ["{0} líneas", "{0} 行", "{0} पंक्तियाँ", "{0} أسطر"],
+  "Copy message": ["Copiar mensaje", "复制消息", "संदेश कॉपी करें", "نسخ الرسالة"],
 };

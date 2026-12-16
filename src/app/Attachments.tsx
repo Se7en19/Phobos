@@ -1,11 +1,12 @@
 import { t } from "@/state/i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import StreamingMessage from "@/components/ui/streaming-message";
 import { Icon } from "../ui/Icon";
 import { Viewer } from "../ui/Viewer";
 import { CopyButton } from "../ui/CopyButton";
 import { toast } from "../ui/toast";
-import type { Msg } from "../state/chat";
+import { expandPastedText, type Msg } from "../state/chat";
+import { CopyFlight } from "@/components/ui/copy-flight";
 import { openPdf, readImage } from "../ipc";
 
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
@@ -14,6 +15,7 @@ const baseName = (f: string) => f.slice(f.lastIndexOf("/") + 1);
 export function UserMessage({ message }: { message: Extract<Msg, { role: "user" }> }) {
   const { images = [], files = [], text, pasted } = message;
   const collapsed = pasted && Object.keys(pasted).some((key) => text.includes(key));
+  const card = useRef<HTMLDivElement>(null);
   const photos = files.filter((path) => IMAGE.test(path));
   const documents = files.filter((path) => !IMAGE.test(path));
 
@@ -26,6 +28,7 @@ export function UserMessage({ message }: { message: Extract<Msg, { role: "user" 
         </ul>
       )}
       {(text || documents.length > 0) && (
+        <div className="user-card" ref={card}>
         <StreamingMessage role="user" content={collapsed ? "" : text}>
           {documents.length > 0 && (
             <ul className="msg-attachments" aria-label={t("Attachments")}>
@@ -34,6 +37,8 @@ export function UserMessage({ message }: { message: Extract<Msg, { role: "user" 
           )}
           {collapsed && <div className="msg-text"><PastedText text={text} pasted={pasted} /></div>}
         </StreamingMessage>
+        {text && <CopyFlight size="xs" label={false} value={expandPastedText(text, pasted ?? {})} from={card} aria-label={t("Copy message")} />}
+        </div>
       )}
     </div>
   );

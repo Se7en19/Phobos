@@ -1,7 +1,7 @@
 "use client";
 
 import { locale, t } from "@/state/i18n";
-import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Markdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -11,7 +11,7 @@ import { parsePatch } from "@/lib/chatcn-diff";
 import { TooltipProvider } from "./chatcn/tooltip";
 import { CopyButton as CopyPatch } from "./chatcn/copy-button";
 import { DiffViewer } from "./diff-viewer";
-import { CopyButton } from "@/ui/CopyButton";
+import { CopyFlight } from "./copy-flight";
 import { languageName } from "@/state/fences";
 import { cn } from "@/lib/utils";
 
@@ -128,15 +128,20 @@ function CodeBlock({ language, code, open, options }: StreamingCodeProps & { opt
         actions={i === 0 && <CopyPatch size="icon-xs" label={t("Copy {0}", "Diff")} value={code} onCopy={() => options.onCopy?.(code, language)} />} />)}
     </TooltipProvider>;
   }
+  return <Fence language={language} code={code} open={open} shell={shell} options={options} />;
+}
+
+function Fence({ language, code, open, shell, options }: StreamingCodeProps & { shell: boolean; options: Options }) {
+  const pre = useRef<HTMLPreElement>(null);
   const label = shell ? t("Terminal") : language ? languageName(language) : t("text");
   const lines = code.split("\n");
   return (
     <figure className="code-block" data-shell={shell || undefined}>
       <figcaption className="code-head">
         <span>{label}{open && <small> · {t("writing")}</small>}</span>
-        <CopyButton text={code} label={shell ? t("Copy commands") : t("Copy {0}", label)} showLabel onCopy={() => options.onCopy?.(code, language)} />
+        <CopyFlight size="xs" value={code} from={pre} aria-label={shell ? t("Copy commands") : t("Copy {0}", label)} onCopy={() => options.onCopy?.(code, language)} />
       </figcaption>
-      <pre tabIndex={0}><code>{lines.map((line, i) => (
+      <pre ref={pre} tabIndex={0}><code>{lines.map((line, i) => (
         <span key={i} className="code-line">
           {options.lineNumbers && <span className="line-number" aria-hidden="true">{i + 1}</span>}
           <span data-prompt={shell && line.trim() && !line.startsWith("#") && !lines[i - 1]?.endsWith("\\") || undefined}>

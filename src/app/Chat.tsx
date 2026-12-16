@@ -8,7 +8,7 @@ import { Mark } from "../ui/Mark";
 import { providerColor, providerNames, type AgentAccess, type ProviderStatus } from "../ipc";
 import { timeAgo, tildePath, type Project } from "../state/projects";
 import { timeline, userMsg, type Msg, type Tool } from "../state/chat";
-import { CopyButton } from "../ui/CopyButton";
+import { CopyFlight } from "@/components/ui/copy-flight";
 import StreamingMessage from "@/components/ui/streaming-message";
 import { UserMessage } from "./Attachments";
 
@@ -78,7 +78,7 @@ function Working() {
   }, []);
   return (
     <div className="working">
-      <span className="working-dots" aria-hidden="true"><i /><i /><i /></span>
+      <span className="working-orbit" aria-hidden="true"><i /></span>
       <span role="status">{t("Working…")}</span>
       {seconds > 0 && <span className="tabular-nums" aria-hidden="true">{t("{0}s", seconds)}</span>}
     </div>
@@ -89,9 +89,10 @@ function Assistant({ m, access, onRetry }: { access: AgentAccess; m: Extract<Msg
   const { timeFormat } = usePrefs();
   const streaming = m.status === "streaming";
   const parts = timeline(m);
+  const turn = useRef<HTMLDivElement>(null);
   const answer = parts.flatMap((part) => ("text" in part ? [part.text.trim()] : [])).join("\n\n");
   return (
-    <div className="turn">
+    <div className="turn" ref={turn}>
       {parts.map((part, i) => "text" in part
         ? <StreamingMessage key={i} content={part.text} reviewDiff={access !== "auto" && m.status === "done" && !m.local} streaming={streaming && i === parts.length - 1} />
         : <ToolRow key={i} tool={part.tool} running={streaming && part.tool.output === undefined && (!!part.tool.id || i === parts.length - 1)} />)}
@@ -110,7 +111,7 @@ function Assistant({ m, access, onRetry }: { access: AgentAccess; m: Extract<Msg
       )}
       {!streaming && !m.split && (
         <footer className="turn-foot">
-          {answer && <CopyButton text={answer} label={t("Copy response")} />}
+          {answer && <CopyFlight size="xs" label={false} value={answer} from={turn} aria-label={t("Copy response")} />}
           <span className="provider-chip">{m.local === "git" ? "Phobos Git" : <><span className="dot-6" style={{ background: providerColor(m.provider) }} /><span>{providerNames[m.provider]}</span></>}</span>
           {m.durationMs !== undefined && <span className="tabular-nums">{fmtSecs(m.durationMs)}</span>}
           {m.ts !== undefined && <time className="tabular-nums" dateTime={new Date(m.ts).toISOString()}>{new Date(m.ts).toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit", hour12: timeFormat === "system" ? undefined : timeFormat === "12h" })}</time>}
