@@ -21,6 +21,8 @@ pub enum AgentEvent {
         id: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         command: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        search: Option<crate::search::Search>,
     },
     ToolResult { id: String, output: String, failed: bool },
     /// Claude Code picked up a message that was sent while the turn ran.
@@ -102,6 +104,7 @@ fn tool_event(id: &Value, name: &str, input: &Value) -> AgentEvent {
         summary: label.map_or_else(|| tool_summary(input), |text| tool_summary(&serde_json::json!({ "description": text }))),
         id: id.as_str().map(Into::into),
         command,
+        search: crate::search::classify(name, input),
     }
 }
 
@@ -542,7 +545,6 @@ pub async fn start_turn(
     personal_rules: Option<String>,
     personal_mcp: Option<String>,
     graph_after_turn: bool,
-    board_task: Option<bool>,
     images: Option<Vec<String>>,
 ) -> Result<(), String> {
     if personal_rules.as_ref().is_some_and(|rules| rules.len() > crate::editor::RULES_LIMIT || rules.contains('\0')) {
@@ -553,16 +555,12 @@ pub async fn start_turn(
         Some(_) => return Err("MCP configuration exceeds 16 KiB".into()),
         None => vec![],
     };
-    let board_task = board_task.unwrap_or(false);
     let images = images.unwrap_or_default();
     if images.len() > 6 { return Err("Attach at most 6 images per message".into()); }
-    if !images.is_empty() && (board_task || provider == ProviderId::Command) {
+    if !images.is_empty() && provider == ProviderId::Command {
         return Err(format!("{} cannot read pasted images", provider.name()));
     }
     let images = if images.is_empty() { vec![] } else { crate::attachments::checked(&crate::attachments::dir(&app)?, &images)? };
-    if board_task && (access != AgentAccess::Plan || session_id.is_some()) {
-        return Err("Board tasks require a fresh planning or read-only session".into());
-    }
     {
         use std::collections::hash_map::Entry;
         let mut active = turns.active.lock().unwrap();
@@ -602,7 +600,7 @@ pub async fn start_turn(
             return Err("OpenCode requires a supported V2 release (2.5.1 or newer)".into());
         }
     }
-    let switching = !board_task && turns.providers.lock().unwrap().get(&project_path).is_some_and(|last| *last != provider);
+    let switching = turns.providers.lock().unwrap().get(&project_path).is_some_and(|last| *last != provider);
     if switching {
         let path = project_path.clone();
         let id = turn_id.clone();
@@ -610,7 +608,7 @@ pub async fn start_turn(
             .await.map_err(|e| format!("Could not save the Git checkpoint: {e}"))?
             .map_err(|e| format!("Could not save the Git checkpoint: {e}"))?;
         if let Some(reference) = checkpoint {
-            emit(&app, &turn_id, &AgentEvent::Tool { name: "Git checkpoint".into(), summary: reference, id: None, command: None });
+            emit(&app, &turn_id, &AgentEvent::Tool { name: "Git checkpoint".into(), summary: reference, id: None, command: None, search: None });
         }
     }
     let path = match &workspace {
@@ -624,7 +622,7 @@ pub async fn start_turn(
     let codex_home = (provider == ProviderId::Codex).then(crate::providers::isolated_codex_home).flatten()
         .filter(|dir| session_id.as_deref().is_none_or(|id| codex_owns_session(dir, id)));
     // A message sent mid-turn may bring images even if the first one had none.
-    let attachments = (provider == ProviderId::Claude && !board_task && images.is_empty())
+    let attachments = (provider == ProviderId::Claude && images.is_empty())
         .then(|| crate::attachments::dir(&app).ok()).flatten()
         .filter(|dir| std::fs::create_dir_all(dir).is_ok());
     let skill_app = app.clone();
@@ -637,7 +635,7 @@ pub async fn start_turn(
             Some(history) => format!("{history}\n\nCurrent request:\n{prompt}"),
             None => prompt,
         };
-        let prompt = if access == AgentAccess::Plan && !board_task {
+        let prompt = if access == AgentAccess::Plan {
             format!("Analyze the request and propose a plan without modifying files.\n\n{prompt}")
         } else { prompt };
         let prompt = match skill.as_deref().and_then(|name| name.strip_prefix("personal:")) {
@@ -677,9 +675,7 @@ pub async fn start_turn(
         (child, stdin, stdout, stderr)
     };
     drop(starting);
-    if !board_task {
-        turns.providers.lock().unwrap().insert(project_path.clone(), provider);
-    }
+    turns.providers.lock().unwrap().insert(project_path.clone(), provider);
 
     std::thread::spawn(move || {
         let err_buf = std::thread::spawn(move || {
@@ -699,7 +695,7 @@ pub async fn start_turn(
             // A CLI that already quit leaves its reason on stderr, reported below.
             let _ = input.send(&turn_id, &text);
             let input = Arc::new(Mutex::new(input));
-            if !board_task { app.state::<Turns>().inputs.lock().unwrap().insert(turn_id.clone(), input.clone()); }
+            app.state::<Turns>().inputs.lock().unwrap().insert(turn_id.clone(), input.clone());
             Some(input)
         });
         if let Some(turn) = acp_turn {
@@ -757,7 +753,7 @@ pub async fn start_turn(
         };
         let context = (context.input > 0 || context.cache > 0 || context.output > 0).then_some(context);
         let _ = app.emit("agent-event", Envelope { turn_id: &turn_id, event: &result, tokens, context });
-        if graph_after_turn && !board_task {
+        if graph_after_turn {
             let _ = crate::graph::schedule(&app, &project_path);
         }
     });
@@ -999,7 +995,7 @@ mod tests {
             vec![AgentEvent::Text { text: "hola\n\n".into() }]);
         assert!(matches!(codex(r#"{"type":"turn.completed"}"#).as_slice(), [AgentEvent::Done { ok: true, .. }]));
         assert_eq!(command(r#"{"type":"event","event":{"type":"tool_running","toolName":"read_file","description":"Read the plan"}}"#),
-            vec![AgentEvent::Tool { name: "read_file".into(), summary: "Read the plan".into(), id: None, command: None }]);
+            vec![AgentEvent::Tool { name: "read_file".into(), summary: "Read the plan".into(), id: None, command: None, search: None }]);
         assert!(matches!(command(r#"{"type":"result","subtype":"success","sessionId":"command-id","finalText":"hola"}"#).as_slice(),
             [AgentEvent::Session { .. }, AgentEvent::Text { .. }, AgentEvent::Done { ok: true, .. }]));
         assert_eq!(opencode(r#"{"type":"text","sessionID":"ses_x","part":{"text":"hola"}}"#),
@@ -1445,7 +1441,7 @@ mod tests {
     #[test]
     fn claude_commands_show_their_description_output_and_picked_up_messages() {
         let call = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"git status","description":"Show status"}}]}}"#;
-        assert_eq!(normalize(call), vec![AgentEvent::Tool { name: "Bash".into(), summary: "Show status".into(), id: Some("t1".into()), command: Some("git status".into()) }]);
+        assert_eq!(normalize(call), vec![AgentEvent::Tool { name: "Bash".into(), summary: "Show status".into(), id: Some("t1".into()), command: Some("git status".into()), search: None }]);
         let out = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"(Bash completed with no output)","is_error":false}]}}"#;
         assert_eq!(normalize(out), vec![AgentEvent::ToolResult { id: "t1".into(), output: String::new(), failed: false }]);
         let parts = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":[{"type":"text","text":"boom\n"}],"is_error":true}]}}"#;
@@ -1460,7 +1456,7 @@ mod tests {
         let i = r#"{"type":"system","subtype":"init","session_id":"abc"}"#;
         assert_eq!(normalize(i), vec![AgentEvent::Session { session_id: "abc".into() }]);
         let t = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"x"},{"type":"tool_use","name":"Bash","input":{"command":"ls -la\nmore"}}]}}"#;
-        assert_eq!(normalize(t), vec![AgentEvent::Tool { name: "Bash".into(), summary: "ls -la".into(), id: None, command: Some("ls -la\nmore".into()) }]);
+        assert_eq!(normalize(t), vec![AgentEvent::Tool { name: "Bash".into(), summary: "ls -la".into(), id: None, command: Some("ls -la\nmore".into()), search: None }]);
     }
 
     #[test]

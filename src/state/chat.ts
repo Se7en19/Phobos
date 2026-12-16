@@ -8,13 +8,15 @@ export type AgentEvent =
   | { kind: "session"; session_id: string }
   | { kind: "text"; text: string }
   | { kind: "thought"; text: string }
-  | { kind: "tool"; name: string; summary: string; id?: string; command?: string }
+  | { kind: "tool"; name: string; summary: string; id?: string; command?: string; search?: Search }
   | { kind: "tool_result"; id: string; output: string; failed: boolean }
   | { kind: "steered"; id: string }
   | TurnUsage & { kind: "done"; ok: boolean; error: string | null; cost_usd: number | null; duration_ms: number | null };
 
 /** at: cuánto texto había cuando se llamó, para pintarla en su sitio. output vacío = sin salida. */
-export type Tool = { name: string; summary: string; thought?: boolean; id?: string; command?: string; output?: string; failed?: boolean; at?: number };
+/** Una búsqueda que Rust reconoció: en el grafo (graphify) o de texto (grep, rg, find…). */
+export type Search = { kind: "graph" | "text"; query: string };
+export type Tool = { name: string; summary: string; thought?: boolean; id?: string; command?: string; output?: string; failed?: boolean; at?: number; search?: Search };
 export type Msg =
   /** text guarda los marcadores [ #n +k]; pasted, su contenido. files e images son rutas. */
   | { role: "user"; text: string; images?: string[]; files?: string[]; pasted?: Record<string, string> }
@@ -150,7 +152,7 @@ export function applyEvent(s: ChatState, ev: AgentEvent): ChatState {
   let next: Msg;
   if (ev.kind === "text") next = { ...last, text: last.text + ev.text };
   else if (ev.kind === "thought") next = { ...last, tools: [...last.tools, { name: "Thought", summary: ev.text, thought: true, at: last.text.length }] };
-  else if (ev.kind === "tool") next = { ...last, tools: [...last.tools, { name: ev.name, summary: ev.summary, id: ev.id, command: ev.command, at: last.text.length }] };
+  else if (ev.kind === "tool") next = { ...last, tools: [...last.tools, { name: ev.name, summary: ev.summary, id: ev.id, command: ev.command, search: ev.search, at: last.text.length }] };
   else
     next = {
       ...last,

@@ -38,7 +38,7 @@ const NAV: [NavTarget, string, IconName][] = [
   ["agents", "Agents", "bot"],
   ["workspaces", "Workspaces", "folder"],
   ["integrations", "Integrations", "link"],
-  ["board", "Task board", "kanban"],
+  ["board", "Code graph", "network"],
 ];
 
 const ellipsis = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as const;

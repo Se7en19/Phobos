@@ -4,7 +4,6 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { startTurn as ipcStart, stopTurn, steerTurn, gitCommitPush } from "../ipc";
 import { applyEvent, emptyChat, loadChats, saveChats, startTurn, turnInput, nextFollowUp, canSteer, type AgentEvent, type ChatState, type TurnRequest } from "./chat";
 import { graphAfterTurn } from "./projects";
-import { taskChatKey } from "./tasks";
 import { debug, log } from "./log";
 import { recordTurn } from "./usage";
 import { providerNames, type AgentAccess, type ProviderId } from "../ipc";
@@ -55,10 +54,10 @@ export function useAgent() {
     return () => { active = false; off.then((f) => f(), () => {}); };
   }, []);
 
-  const send = useCallback(async (path: string, request: TurnRequest, access: AgentAccess, trustedFingerprint?: string, retry = false, taskId?: string, chatKey = path, followUpId?: string) => {
-    const key = taskId ? taskChatKey(taskId) : chatKey;
-    const chat = taskId ? emptyChat : chatsRef.current[key] ?? emptyChat;
-    const local = !taskId && !retry && !followUpId && !request.shown?.files.length && !request.images?.length ? (request.shown?.text ?? request.prompt).trim() : "";
+  const send = useCallback(async (path: string, request: TurnRequest, access: AgentAccess, trustedFingerprint?: string, retry = false, chatKey = path, followUpId?: string) => {
+    const key = chatKey;
+    const chat = chatsRef.current[key] ?? emptyChat;
+    const local = !retry && !followUpId && !request.shown?.files.length && !request.images?.length ? (request.shown?.text ?? request.prompt).trim() : "";
     if (local === "/doctor") { setDoctor(true); return; }
     if (local === "/usage") { setUsageProvider(request.provider); return; }
     const git = gitPublishRequest(local);
@@ -66,7 +65,7 @@ export function useAgent() {
       toast(t("Wait for the active project turn to finish before running Git."), "error");
       return;
     }
-    const live = !taskId && !retry && !followUpId && !git && canSteer(chat, request)
+    const live = !retry && !followUpId && !git && canSteer(chat, request)
       ? [...turns.current].find(([, turn]) => turn.key === key && turn.provider === "claude" && !turn.stopped) : undefined;
     if (live) {
       const item = { id: crypto.randomUUID(), request, access, trustedFingerprint };
@@ -85,7 +84,7 @@ export function useAgent() {
     }
     const running = !!chat.turnId || [...turns.current.values()].some((turn) => turn.key === key);
     if (running || (!followUpId && !retry && !git && chat.followUps?.length)) {
-      if (taskId || retry || followUpId || git) return;
+      if (retry || followUpId || git) return;
       const item = { id: crypto.randomUUID(), request, access, trustedFingerprint };
       setChats((current) => {
         const previous = current[key] ?? emptyChat;
@@ -112,15 +111,15 @@ export function useAgent() {
     const { prompt, history, sessionId } = turnInput(chat, request, retry);
     const turnId = crypto.randomUUID();
     const turn = { key, path, stopped: false, provider: request.provider, model: request.model };
-    log("info", `${providerNames[request.provider]}: turn started${taskId ? " (board task)" : ""}${request.model ? ` with ${request.model}` : ""}`);
+    log("info", `${providerNames[request.provider]}: turn started${request.model ? ` with ${request.model}` : ""}`);
     turns.current.set(turnId, turn);
-    setChats((c) => ({ ...c, [key]: { ...startTurn(taskId ? emptyChat : c[key] ?? emptyChat, request, turnId, undefined, followUpId), projectPath: path, updatedAt: Date.now() } }));
+    setChats((c) => ({ ...c, [key]: { ...startTurn(c[key] ?? emptyChat, request, turnId, undefined, followUpId), projectPath: path, updatedAt: Date.now() } }));
     try {
       if (!listener.current) throw new Error(t("Chat is still starting"));
       await listener.current;
       if (turn.stopped) throw new Error(t("Turn stopped"));
       const prefs = loadPrefs();
-      await ipcStart({ turnId, projectPath: path, provider: request.provider, model: request.model, effort: request.effort, prompt, history, sessionId, access, trustedFingerprint, skill: request.skill, personalRules: prefs.personalRules, personalMcp: prefs.personalMcp, graphAfterTurn: !taskId && graphAfterTurn(path), boardTask: !!taskId, images: request.images });
+      await ipcStart({ turnId, projectPath: path, provider: request.provider, model: request.model, effort: request.effort, prompt, history, sessionId, access, trustedFingerprint, skill: request.skill, personalRules: prefs.personalRules, personalMcp: prefs.personalMcp, graphAfterTurn: graphAfterTurn(path), images: request.images });
       if (turn.stopped) await stopTurn(turnId);
     } catch (e) {
       turns.current.delete(turnId);
@@ -134,7 +133,7 @@ export function useAgent() {
     for (const [key, chat] of Object.entries(chats)) {
       const message = nextFollowUp(chat);
       if (message && chat.projectPath) {
-        void send(chat.projectPath, message.request, message.access, message.trustedFingerprint, false, undefined, key, message.id);
+        void send(chat.projectPath, message.request, message.access, message.trustedFingerprint, false, key, message.id);
       }
     }
   }, [chats, send]);
@@ -165,7 +164,7 @@ export function useAgent() {
     const chat = chats[chatKey];
     const last = chat?.messages.at(-1);
     if (last?.role === "assistant" && last.status === "error" && !last.local && chat.lastTurn) {
-      send(path, chat.lastTurn, access, trustedFingerprint, true, undefined, chatKey);
+      send(path, chat.lastTurn, access, trustedFingerprint, true, chatKey);
     }
   }, [chats, send]);
 

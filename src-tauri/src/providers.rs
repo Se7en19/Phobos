@@ -23,7 +23,6 @@ pub struct ProviderStatus {
     /// None = no se puede saber (el CLI no deja un archivo de sesión conocido).
     pub signed_in: Option<bool>,
     pub chat_supported: bool,
-    pub board_supported: bool,
     pub check_ms: u64,
 }
 
@@ -175,7 +174,6 @@ fn check(p: &Provider) -> ProviderStatus {
         version,
         signed_in,
         chat_supported,
-        board_supported: chat_supported && (p.id == ProviderId::Codex || find_in_path("bwrap").is_some()),
         check_ms: t0.elapsed().as_millis() as u64,
     }
 }

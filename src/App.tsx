@@ -8,7 +8,6 @@ import { loadCurrent, loadTrusted, trustProject, loadRecent, openProject, tildeP
 import { useAgent } from "./state/useAgent";
 import { chatTitle, emptyChat, projectChats, publishingGit } from "./state/chat";
 import { emptyWorkspace, type Workspace } from "./state/editor";
-import { loadTasks, saveTasks, settleTasks, taskChatKey } from "./state/tasks";
 import { Splash } from "./app/Splash";
 import { Icon } from "./ui/Icon";
 import { Mark } from "./ui/Mark";
@@ -17,7 +16,7 @@ import { StatusBar } from "./app/StatusBar";
 import { Sidebar, type NavTarget } from "./app/Sidebar";
 import { Chat, NoProject } from "./app/Chat";
 import { UsageDialog } from "./app/UsageDialog";
-import { TaskBoard } from "./app/TaskBoard";
+import { GraphView } from "./app/GraphView";
 import { Settings } from "./app/Settings";
 import { Toasts } from "./ui/toast";
 import { Agents } from "./app/Agents";
@@ -47,11 +46,7 @@ export default function App() {
   const [taskBoard, setTaskBoard] = useState(false);
   const [chatTerminal, setChatTerminal] = useState(false);
   const chatTerminalButton = useRef<HTMLButtonElement>(null);
-  const [composing, setComposing] = useState(false);
   const [panels, setPanels] = useState<Panels>(() => ({ explorer: true, terminal: false, agent: window.innerWidth >= 1180 }));
-  const [tasks, setTasks] = useState(loadTasks);
-  const lastSavedTasks = useRef(tasks);
-  const [taskStorageError, setTaskStorageError] = useState(false);
   const [project, setProject] = useState<Project | null>(() => (loadPrefs().openLast ? loadCurrent() : null));
   const [recent, setRecent] = useState<Project[]>(loadRecent);
   const [providers, setProviders] = useState<ProviderStatus[] | null>(null);
@@ -92,7 +87,6 @@ export default function App() {
   const chatKey = project ? activeChats[project.path] ?? recentChats[0]?.[0] ?? project.path : "";
   const chat = agents.chats[chatKey] || emptyChat;
   const projectPath = project?.path;
-  const projectTasks = tasks.filter((task) => task.project === projectPath);
   const activeProject = useRef(projectPath);
   activeProject.current = projectPath;
   const workspace = (projectPath && workspaces[projectPath]) || emptyWorkspace;
@@ -128,19 +122,7 @@ export default function App() {
     return () => removeEventListener("keydown", onKey);
   }, [prefs, projectPath]);
 
-  useEffect(() => { setTasks((current) => settleTasks(current, agents.chats)); }, [agents.chats]);
-  useEffect(() => {
-    if (tasks === lastSavedTasks.current) return;
-    try {
-      saveTasks(tasks);
-      lastSavedTasks.current = tasks;
-      setTaskStorageError(false);
-    } catch {
-      setTaskStorageError(true);
-    }
-  }, [tasks]);
-
-  const turnRunning = recentChats.some(([, c]) => !!c.turnId) || projectTasks.some((task) => task.status === "running");
+  const turnRunning = recentChats.some(([, c]) => !!c.turnId);
   // Revalidar la confianza después de cada turno.
   useEffect(() => {
     let active = true;
@@ -253,8 +235,7 @@ export default function App() {
         <header className="topbar">
           {taskBoard && project ? (
             <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
-              <span style={{ fontSize: 14, fontWeight: 500, color: "var(--text-primary)" }}>{t("Task board")}</span>
-              <span className="tabular-nums" style={{ fontSize: 12, color: "var(--text-muted)" }}>{t("Active tasks: {0}", projectTasks.filter((task) => task.status !== "done").length)}</span>
+              <span style={{ fontSize: 14, fontWeight: 500, color: "var(--text-primary)" }}>{t("Code graph")}</span>
               <span className="font-mono" style={{ fontSize: 12, color: "var(--text-muted)" }}>{project.name}</span>
             </div>
           ) : project ? (
@@ -287,29 +268,15 @@ export default function App() {
               <>
                 <button ref={chatTerminalButton} type="button" className="btn btn-secondary btn-icon" aria-label={t("Terminal")} aria-pressed={chatTerminal} title={t("Terminal")}
                   onClick={() => setChatTerminal((open) => !open)}><Icon name="terminal" /></button>
-                <button type="button" className="btn btn-secondary" onClick={() => go("board")}>{t("Task board")}</button>
+                <button type="button" className="btn btn-secondary" onClick={() => go("board")}>{t("Code graph")}</button>
               </>
-            )}
-            {taskBoard && project && (
-              <button type="button" className="btn btn-primary" onClick={() => setComposing(true)}><Icon name="plus" /><span>{t("New task")}</span></button>
             )}
           </div>
         </header>
         {view === "agents" ? <Agents providers={providers} running={running} openChat={() => { setMode("chat"); setNav("chat"); }}
             viewLogs={() => { setSettingsPage("Logs"); setNav("settings"); }} configure={() => { setSettingsPage("Connections"); setNav("settings"); }} />
           : view === "workspaces" ? <NoProject title={t("Workspaces")} recent={recent} user={user} open={pickFolder} openRecent={(p) => use(p.path)} />
-          : taskBoard && project ? <TaskBoard key={project.path} project={project.path} tasks={projectTasks} chats={agents.chats} providers={providers}
-            storageError={taskStorageError} composing={composing} setComposing={setComposing} reviewRequired={hasSharedConfig && trust !== "yes"} onTrust={onTrust}
-            add={(prompt, provider) => {
-              const task = { id: crypto.randomUUID(), project: project.path, prompt, provider, status: "queued" } as const;
-              setTasks((current) => [...current, task]);
-            }}
-            run={(task) => {
-              setTasks((current) => current.map((item) => item.id === task.id ? { ...item, status: "running", output: undefined, error: undefined } : item));
-              void agents.send(project.path, { provider: task.provider, prompt: task.prompt }, "plan", storedFp, false, task.id);
-            }}
-            stop={(task) => agents.stop(taskChatKey(task.id))}
-            complete={(task) => setTasks((current) => current.map((item) => item.id === task.id && item.status === "review" ? { ...item, status: "done" } : item))} />
+          : taskBoard && project ? <GraphView key={project.path} project={project.path} chats={recentChats} />
           : showingEditor ? null
           : <div className="chat-workspace">
             <div className="chat-content">
@@ -317,7 +284,7 @@ export default function App() {
                 access={access} setAccess={(provider, value) => setAccess((modes) => ({ ...modes, [provider]: value }))}
                 agent={{ chat, trust, hasSharedConfig, skills: [...enabledSkills.map(([name]) => `personal:${name}`), ...skills.filter((skill) => skill.ready).map((skill) => skill.name)],
                   onTrust,
-                  send: (request, value) => project && agents.send(project.path, request, value, storedFp, false, undefined, chatKey),
+                  send: (request, value) => project && agents.send(project.path, request, value, storedFp, false, chatKey),
                   removeFollowUp: (id) => agents.removeFollowUp(chatKey, id),
                   resumeFollowUps: () => agents.resumeFollowUps(chatKey),
                   stop: () => project && agents.stop(chatKey),
@@ -335,7 +302,7 @@ export default function App() {
               panels={panels} setPanels={setPanels} chat={chat}
               ask={(prompt) => {
                 const provider = chat.lastTurn?.provider ?? "claude";
-                if (project) void agents.send(project.path, { provider, prompt }, access[provider], storedFp, false, undefined, chatKey);
+                if (project) void agents.send(project.path, { provider, prompt }, access[provider], storedFp, false, chatKey);
               }}
               stop={() => project && agents.stop(chatKey)}
               removeFollowUp={(id) => agents.removeFollowUp(chatKey, id)} resumeFollowUps={() => agents.resumeFollowUps(chatKey)} />

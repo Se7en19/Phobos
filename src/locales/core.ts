@@ -12,8 +12,6 @@ export default {
   "Delete this chat and its local history?": ["¿Quieres borrar este chat y su historial local?","删除此对话及其本地记录？","यह चैट और इसका स्थानीय इतिहास मिटाएँ?","هل تريد حذف هذه المحادثة وسجلها المحلي؟","¿Quieres eliminar este chat y su historial local?"],
   "Open a project": ["Abrir un proyecto","打开项目","प्रोजेक्ट खोलें","فتح مشروع"],
   "{0} already exists or is open in the editor.": ["{0} ya existe o está abierto en el editor.","{0} 已存在或已在编辑器中打开。","{0} पहले से मौजूद है या एडिटर में खुला है।","‏{0} موجود بالفعل أو مفتوح في المحرر."],
-  "Task board": ["Tablero de tareas","任务看板","टास्क बोर्ड","لوحة المهام"],
-  "Active tasks: {0}": ["Tareas activas: {0}","进行中的任务：{0}","सक्रिय टास्क: {0}","المهام النشطة: {0}"],
   "No project open": ["No hay ningún proyecto abierto","未打开项目","कोई प्रोजेक्ट खुला नहीं है","لا يوجد مشروع مفتوح"],
   "Workspace mode": ["Modo de trabajo","工作区模式","वर्कस्पेस मोड","وضع مساحة العمل"],
   "Chat": ["Chat","对话","चैट","المحادثة"],

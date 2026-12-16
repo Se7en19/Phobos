@@ -6,6 +6,7 @@ mod claude_input;
 mod checkpoint;
 mod editor;
 mod graph;
+mod search;
 mod hooks;
 mod mcp;
 mod personal_skills;
@@ -67,6 +68,7 @@ pub fn run() {
             editor::editor_claude_plugins,
             graph::graph_status,
             graph::graph_refresh,
+            graph::graph_view,
             terminal::terminal_shells,
             terminal::terminal_start,
             terminal::terminal_read,

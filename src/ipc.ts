@@ -13,7 +13,6 @@ export type ProviderStatus = {
   version: string | null;
   signed_in: boolean | null;
   chat_supported: boolean;
-  board_supported: boolean;
   check_ms: number;
 };
 export type AgentAccess = "standard" | "edit" | "plan" | "auto";
@@ -37,7 +36,7 @@ export const providerUsage = (provider: ProviderId) => invoke<unknown>("provider
 export const providerColor = (id: ProviderId) => `var(--provider-${id})`;
 export const isReady = (p: ProviderStatus) => !!p.binary && p.chat_supported && p.signed_in !== false;
 
-export const startTurn = (a: { turnId: string; projectPath: string; provider: ProviderId; prompt: string; history?: string; sessionId?: string; model?: string; effort?: string; access: AgentAccess; trustedFingerprint?: string; skill?: string; personalRules?: string; personalMcp?: string; graphAfterTurn: boolean; boardTask?: boolean; images?: string[] }) =>
+export const startTurn = (a: { turnId: string; projectPath: string; provider: ProviderId; prompt: string; history?: string; sessionId?: string; model?: string; effort?: string; access: AgentAccess; trustedFingerprint?: string; skill?: string; personalRules?: string; personalMcp?: string; graphAfterTurn: boolean; images?: string[] }) =>
   invoke<void>("start_turn", a);
 /** Guarda la imagen pegada en la caché de la app y devuelve su ruta. */
 export const readImage = (path: string) => invoke<ArrayBuffer>("read_image", { path });
@@ -97,3 +96,7 @@ export type GraphStatus = {
 };
 export const graphStatus = (project: string) => invoke<GraphStatus>("graph_status", { project });
 export const refreshGraph = (project: string) => invoke<void>("graph_refresh", { project });
+export type GraphNode = { label: string; file: string; community: number; x: number; y: number; degree: number };
+/** El grafo del proyecto con su disposición ya calculada en Rust, y los nodos que nombra cada búsqueda. */
+export type GraphLayout = { nodes: GraphNode[]; edges: [number, number][]; hits: number[][]; updated_at: number };
+export const graphView = (project: string, queries: string[]) => invoke<GraphLayout | null>("graph_view", { project, queries });
