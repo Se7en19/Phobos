@@ -57,3 +57,17 @@ Icons
 The icon drawings chatcn shares with NeonKit are also available under NeonKit's MIT license. Icons added by chatcn, such as the agent set, are covered by the chatcn License.
 
 Not sure whether your use is fine? Ask on X. If you need terms for something the license does not cover, that can usually be arranged.
+
+## Copy flight — chatcn
+
+https://chatcn.dev/docs/license
+
+`src/components/ui/copy-flight.tsx` is adapted from chatcn's Copy flight under the same license as the Diff Viewer above.
+
+## Bundled skills
+
+Phobos ships three skills that reduce token use, in `src-tauri/resources/skills/`. Each folder keeps its upstream license and notice files.
+
+- **Ponytail** — MIT, Copyright (c) 2026 DietrichGebert.
+- **Caveman** — Apache-2.0, Copyright 2026 Julius Brussee (https://github.com/JuliusBrussee/caveman). Its `LICENSE-MIT` and `NOTICE` travel with it.
+- **Graphify** — Apache-2.0 (https://github.com/Graphify-Labs/graphify). Its `LICENSE-MIT` and `NOTICE` travel with it.

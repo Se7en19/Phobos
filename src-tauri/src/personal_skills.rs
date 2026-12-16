@@ -48,6 +48,32 @@ fn copy_tree(
     Ok(())
 }
 
+/// Las skills que ayudan a gastar menos tokens viajan con la app (resources/skills). Cada una se copia al
+/// catálogo una sola vez: `.seeded` recuerda cuáles, así que borrar o apagar una no se deshace al actualizar.
+pub fn seed_bundled(app: &AppHandle) -> Result<(), String> {
+    let bundle = app.path().resource_dir().map_err(|e| e.to_string())?.join("skills");
+    seed_into(&directory(app)?, &bundle)
+}
+
+fn seed_into(root: &Path, bundle: &Path) -> Result<(), String> {
+    let Ok(entries) = std::fs::read_dir(bundle) else { return Ok(()) };
+    let marker = root.join(".seeded");
+    let mut seeded: std::collections::BTreeSet<String> = std::fs::read_to_string(&marker)
+        .unwrap_or_default().lines().map(str::to_owned).collect();
+    let before = seeded.len();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if seeded.contains(&name) { continue; }
+        // Una que el usuario ya tenía con ese nombre se respeta; si no se pudo copiar, se reintenta al abrir.
+        if root.join(&name).exists() || import_into(root, &entry.path().join("SKILL.md")).is_ok() {
+            seeded.insert(name);
+        }
+    }
+    if seeded.len() == before { return Ok(()); }
+    std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
+    std::fs::write(marker, seeded.into_iter().collect::<Vec<_>>().join("\n")).map_err(|e| e.to_string())
+}
+
 fn import_into(root: &Path, selected: &Path) -> Result<(), String> {
     if selected.file_name().and_then(|s| s.to_str()) != Some("SKILL.md") {
         return Err("Choose a SKILL.md file".into());
@@ -89,6 +115,25 @@ fn import_into(root: &Path, selected: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seeds_bundled_skills_once_and_respects_what_the_user_removed() {
+        let base = std::env::temp_dir().join(format!("phobos-seed-{}", std::process::id()));
+        let (bundle, root) = (base.join("bundle"), base.join("catalog"));
+        for name in ["ponytail", "caveman"] {
+            std::fs::create_dir_all(bundle.join(name)).unwrap();
+            std::fs::write(bundle.join(name).join("SKILL.md"), "Be brief").unwrap();
+        }
+        std::fs::create_dir_all(root.join("caveman")).unwrap();
+        std::fs::write(root.join("caveman/SKILL.md"), "Mine").unwrap();
+        seed_into(&root, &bundle).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("ponytail/SKILL.md")).unwrap(), "Be brief");
+        assert_eq!(std::fs::read_to_string(root.join("caveman/SKILL.md")).unwrap(), "Mine");
+        std::fs::remove_dir_all(root.join("ponytail")).unwrap();
+        seed_into(&root, &bundle).unwrap();
+        assert!(!root.join("ponytail").exists());
+        std::fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn imports_supporting_files_and_rejects_collisions_and_links() {

@@ -28,6 +28,7 @@ pub fn run() {
         .manage(graph::GraphTasks::default())
         .setup(|app| {
             providers::set_data_dir(app.path().app_data_dir()?);
+            let _ = personal_skills::seed_bundled(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
