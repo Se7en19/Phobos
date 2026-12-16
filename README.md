@@ -24,7 +24,7 @@ Phobos funciona con las suscripciones de cada proveedor, no con claves de API, a
 - Pass@1, es decir, si la primera respuesta resuelve la tarea. En lectura se comprueba por texto y en edición se ejecuta una prueba sobre el archivo corregido, sin un modelo que juzgue;
 - turnos y latencia.
 
-Resultados del 2026-12-15 con Claude Code 2.1.348 y Sonnet en los dos extremos, mediana por tarea. Las tres pruebas dan Pass@1 completo en todos los brazos:
+Resultados del 2026-12-15 y 2026-12-16 con Claude Code 2.1.348 y Sonnet en los dos extremos, mediana por tarea. Las tres pruebas dan Pass@1 completo en todos los brazos:
 
 | Prueba | Corridas | Tokens de entrada | Costo equivalente |
 |---|---|---|---|
@@ -34,9 +34,19 @@ Resultados del 2026-12-15 con Claude Code 2.1.348 y Sonnet en los dos extremos, 
 
 Cada fila compara el CLI oficial, con la configuración personal del autor, contra Phobos. En Codex 0.178.0, con el modelo por defecto, la misma comparación en la prueba de lectura da −38 % de tokens; Codex no informa precio.
 
-Hay un brazo intermedio, la carpeta de configuración propia de Phobos sin la poda de herramientas. Por sí solo el aislamiento ahorra entre −50 % y −58 % de entrada, y la poda quita otro 32 % a 34 % encima. Es decir, la mayor parte del ahorro viene de no cargar tus plugins, skills y servidores MCP personales en cada turno. Esa parte depende de cuánto cargue tu configuración.
+Esa comparación favorece a Phobos porque el CLI del autor carga sus plugins, skills, hooks y servidores MCP. La comparación más justa es contra el CLI recién instalado, sin personalizar. En la prueba de lectura (3 corridas por tarea, Pass@1 de 3/3 en todos los brazos):
 
-El CLI de comparación es el del autor, con sus plugins, skills, hooks y servidores MCP cargados, así que el porcentaje depende de cuánto cargue el tuyo. Con un `~/.claude` casi vacío la diferencia sería menor, y todavía no tenemos una medición contra una instalación limpia del CLI. Tampoco medimos VS Code en vivo. Usa el mismo motor y el mismo `~/.claude` que el CLI, pero no hay una comparación directa.
+| Brazo | Tokens de entrada | Costo equivalente |
+|---|---|---|
+| CLI con la configuración del autor | 622.249 | 0,549 USD |
+| CLI recién instalado | 265.089 (−57 %) | 0,322 USD (−41 %) |
+| Phobos | 181.347 (−71 %) | 0,154 USD (−72 %) |
+
+Frente al CLI recién instalado, Phobos ahorra un 32 % de entrada y un 52 % de costo equivalente. El costo baja más que los tokens porque Phobos escribe mucha menos caché, que es la parte cara. Es la cifra más comparable, porque no depende de tu configuración. El resto del ahorro depende de cuánto cargue tu propia configuración, y con un `~/.claude` grande puede acercarse a la primera fila.
+
+También probamos un brazo intermedio, la carpeta propia de Phobos sin la poda de herramientas: el aislamiento solo ahorra entre −50 % y −58 % de entrada, y la poda quita otro 32 % a 34 % encima.
+
+Todavía no medimos VS Code en vivo. Usa el mismo motor y el mismo `~/.claude` que el CLI, pero no hay una comparación directa.
 
 Phobos no carga tu configuración personal y, en cada turno, quita las herramientas que una conversación suya no usa. Sus definiciones se reenvían en cada petición. En Claude son las tareas programadas, los worktrees, las notificaciones, la mensajería entre agentes y el catálogo de skills integradas cuando no hay plugins activos: unos 10.000 tokens por petición. En Codex son las apps conectadas, la generación de imágenes, `sleep` y los objetivos: unos 1.200. OpenCode ya corre sin skills ni navegador, y el modo sin interfaz de Command Code retiene sus herramientas interactivas por sí mismo; a esos dos todavía no los hemos medido.
 
