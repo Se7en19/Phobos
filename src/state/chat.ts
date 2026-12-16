@@ -225,8 +225,12 @@ export function cacheLeft(chat: ChatState, now: number) {
 export const freshSession = (chat: ChatState): ChatState => ({ ...chat, sessionId: undefined, usage: undefined });
 
 /** Una línea para el chat nuevo: cómo orientarse en el código sin releerlo. Los módulos centrales salen del grafo de Phobos. */
-export const mapLine = (hubs: string[]) =>
-  `Code map: if graphify-out/ exists, run \`graphify query "<question>"\` before grepping or reading whole files.${hubs.length ? ` Main modules: ${hubs.join(", ")}.` : ""}`;
+// Los nombres de archivo vienen del repositorio: solo rutas simples de una línea, para que un nombre no cuele instrucciones.
+const SAFE_PATH = /^[\w@.\/-]{1,200}$/;
+export function mapLine(hubs: string[]) {
+  const safe = hubs.filter((file) => SAFE_PATH.test(file));
+  return `Code map: if graphify-out/ exists, run \`graphify query "<question>"\` before grepping or reading whole files.${safe.length ? ` Main modules: ${safe.join(", ")}.` : ""}`;
+}
 
 export function turnInput(chat: ChatState, request: TurnRequest, retry: boolean) {
   const { provider, prompt, planPath } = request;
