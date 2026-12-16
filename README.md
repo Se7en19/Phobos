@@ -21,26 +21,31 @@ Phobos funciona con las suscripciones de cada proveedor, no con claves de API, a
 
 - tokens de entrada por tarea (incluida la caché leída y escrita) y tokens de salida;
 - costo equivalente a precio de API con caché, solo en Claude. No es lo que pagas con una suscripción, pero sirve para aproximar cuánta cuota consume cada tarea, porque pondera la caché leída, la escrita y la salida igual que la facturación. Codex no informa precio, así que ahí se compara por tokens;
-- Pass@1, es decir, si la respuesta contiene lo esperado (se comprueba por texto, sin un modelo que juzgue);
+- Pass@1, es decir, si la primera respuesta resuelve la tarea. En lectura se comprueba por texto y en edición se ejecuta una prueba sobre el archivo corregido, sin un modelo que juzgue;
 - turnos y latencia.
 
-Resultados del 2026-12-15 con 4 tareas de solo lectura sobre este repositorio, mediana de 3 corridas por tarea y Pass@1 de 3/3 en todas:
+Resultados del 2026-12-15 con Claude Code 2.1.348 y Sonnet en los dos extremos, mediana por tarea. Las tres pruebas dan Pass@1 completo en todos los brazos:
 
-| Agente | Comparado con | Tokens de entrada | Costo equivalente |
+| Prueba | Corridas | Tokens de entrada | Costo equivalente |
 |---|---|---|---|
-| Claude Code 2.1.348, Sonnet | El CLI con la configuración personal del autor, contra Phobos sin podar herramientas | −52 % | −47 % |
-| Claude Code 2.1.348, Sonnet | El mismo CLI, contra Phobos con la poda de herramientas (la configuración actual) | −70 % | −69 % |
-| Codex 0.178.0, modelo por defecto | El CLI con la configuración personal del autor, contra Phobos con poda | −38 % | sin dato |
+| Lectura: 4 preguntas sobre este repo | 3 por tarea (1 en la cuarta) | −67 % | −68 % |
+| Edición: 3 arreglos que comprueba una prueba automática | 3 por tarea | −72 % | −71 % |
+| Conversación de 6 turnos en una sesión | 2 | −67 % | −65 % |
 
-El CLI de comparación es el del autor, con sus plugins, skills, hooks y servidores MCP cargados, así que el porcentaje depende de cuánto cargue el tuyo. Con un `~/.claude` casi vacío la diferencia sería menor. Tampoco medimos VS Code en vivo. Usa el mismo motor y el mismo `~/.claude` que el CLI, pero no hay una comparación directa.
+Cada fila compara el CLI oficial, con la configuración personal del autor, contra Phobos. En Codex 0.178.0, con el modelo por defecto, la misma comparación en la prueba de lectura da −38 % de tokens; Codex no informa precio.
+
+Hay un brazo intermedio, la carpeta de configuración propia de Phobos sin la poda de herramientas. Por sí solo el aislamiento ahorra entre −50 % y −58 % de entrada, y la poda quita otro 32 % a 34 % encima. Es decir, la mayor parte del ahorro viene de no cargar tus plugins, skills y servidores MCP personales en cada turno. Esa parte depende de cuánto cargue tu configuración.
+
+El CLI de comparación es el del autor, con sus plugins, skills, hooks y servidores MCP cargados, así que el porcentaje depende de cuánto cargue el tuyo. Con un `~/.claude` casi vacío la diferencia sería menor, y todavía no tenemos una medición contra una instalación limpia del CLI. Tampoco medimos VS Code en vivo. Usa el mismo motor y el mismo `~/.claude` que el CLI, pero no hay una comparación directa.
 
 Phobos no carga tu configuración personal y, en cada turno, quita las herramientas que una conversación suya no usa. Sus definiciones se reenvían en cada petición. En Claude son las tareas programadas, los worktrees, las notificaciones, la mensajería entre agentes y el catálogo de skills integradas cuando no hay plugins activos: unos 10.000 tokens por petición. En Codex son las apps conectadas, la generación de imágenes, `sleep` y los objetivos: unos 1.200. OpenCode ya corre sin skills ni navegador, y el modo sin interfaz de Command Code retiene sus herramientas interactivas por sí mismo; a esos dos todavía no los hemos medido.
 
-Las cifras valen para estas tareas cortas. Todavía no medimos tareas de edición ni conversaciones largas, y la cuota real de cada plan no es pública. Las corridas están en [`bench/`](bench/). Para repetir la medición:
+Las cifras valen para estas tareas cortas y para una conversación de 6 turnos. La cuota real de cada plan no es pública, y en una conversación larga la entrada de cada turno crece con el historial, así que el ahorro absoluto sube pero el porcentaje se estrecha. Las corridas están en [`bench/`](bench/). Para repetir la medición:
 
 ```bash
 python3 scripts/bench-tokens.py history                     # cold start de tus sesiones de Claude, sin gastar cuota
 python3 scripts/bench-tokens.py run -n 3                    # A/B en vivo con Claude; gasta cuota de tu suscripción
+python3 scripts/bench-tokens.py run -n 3 --suite edit       # arreglos verificados con pruebas (también: --suite chat)
 python3 scripts/bench-tokens.py run -n 3 --provider codex   # lo mismo con Codex
 python3 scripts/bench-tokens.py report bench/<archivo>.jsonl  # rehace la tabla de una corrida guardada
 ```
