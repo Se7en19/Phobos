@@ -7,6 +7,10 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
+import { parsePatch } from "@/lib/chatcn-diff";
+import { TooltipProvider } from "./chatcn/tooltip";
+import { CopyButton as CopyPatch } from "./chatcn/copy-button";
+import { DiffViewer } from "./diff-viewer";
 import { CopyButton } from "@/ui/CopyButton";
 import { languageName } from "@/state/fences";
 import { cn } from "@/lib/utils";
@@ -23,6 +27,7 @@ export interface StreamingMessageProps {
   streaming?: boolean;
   role?: StreamingMessageRole;
   lineNumbers?: boolean;
+  reviewDiff?: boolean;
   onCopy?: (code: string, language: string) => void;
   components?: StreamingMessageComponents;
   label?: string;
@@ -110,12 +115,19 @@ function appendCaret() {
   };
 }
 
-type Options = Pick<StreamingMessageProps, "components" | "lineNumbers" | "onCopy">;
+type Options = Pick<StreamingMessageProps, "components" | "reviewDiff" | "lineNumbers" | "onCopy">;
 
 function CodeBlock({ language, code, open, options }: StreamingCodeProps & { options: Options }) {
   if (options.components?.code) return options.components.code({ code, language, open });
   const shell = SHELL.has(language);
-  const diff = language === "diff" || language === "patch";
+  if (language === "diff" || language === "patch") {
+    const files = parsePatch(code, { streaming: open });
+    if (files.length) return <TooltipProvider>
+      {files.map((file, i) => <DiffViewer key={i} file={file} streaming={open && i === files.length - 1}
+        review={!!options.reviewDiff && !open}
+        actions={i === 0 && <CopyPatch size="icon-xs" label={t("Copy {0}", "Diff")} value={code} onCopy={() => options.onCopy?.(code, language)} />} />)}
+    </TooltipProvider>;
+  }
   const label = shell ? t("Terminal") : language ? languageName(language) : t("text");
   const lines = code.split("\n");
   return (
@@ -125,8 +137,7 @@ function CodeBlock({ language, code, open, options }: StreamingCodeProps & { opt
         <CopyButton text={code} label={shell ? t("Copy commands") : t("Copy {0}", label)} showLabel onCopy={() => options.onCopy?.(code, language)} />
       </figcaption>
       <pre tabIndex={0}><code>{lines.map((line, i) => (
-        <span key={i} className="code-line"
-          data-diff={diff ? (line.startsWith("+++") || line.startsWith("---") ? "file" : line[0] === "+" ? "add" : line[0] === "-" ? "del" : line.startsWith("@@") ? "hunk" : undefined) : undefined}>
+        <span key={i} className="code-line">
           {options.lineNumbers && <span className="line-number" aria-hidden="true">{i + 1}</span>}
           <span data-prompt={shell && line.trim() && !line.startsWith("#") && !lines[i - 1]?.endsWith("\\") || undefined}>
             {line}{open && i === lines.length - 1 && <span aria-hidden="true" data-caret="" />}
@@ -169,9 +180,9 @@ const BlockView = memo(function BlockView({ raw, tail, options }: { raw: string;
   );
 });
 
-export function StreamingMessage({ content, streaming = false, role = "assistant", lineNumbers, onCopy, components, label, className, children }: StreamingMessageProps) {
+export function StreamingMessage({ content, streaming = false, role = "assistant", reviewDiff, lineNumbers, onCopy, components, label, className, children }: StreamingMessageProps) {
   const user = role === "user";
-  const options = useMemo(() => ({ components, lineNumbers, onCopy }), [components, lineNumbers, onCopy, locale()]);
+  const options = useMemo(() => ({ components, reviewDiff, lineNumbers, onCopy }), [components, reviewDiff, lineNumbers, onCopy, locale()]);
   const blocks = useMemo(() => parseMarkdownBlocks(content, streaming), [content, streaming]);
   const [announcement, setAnnouncement] = useState("");
   useEffect(() => {

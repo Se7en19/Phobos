@@ -2,7 +2,7 @@ import { t } from "@/state/i18n";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { isReady, detectProviders, listPersonalSkills, localUser, openHooks, openMcp, openPlugins, openRules, openSkill, projectConfig, sharedHooksPath, sharedMcpPath, sharedPluginsPath, sharedRulesPath, sharedSkillsPath, type DiskDocument, type ProjectConfig, type AgentAccess, type ProviderId, type ProviderStatus } from "./ipc";
+import { isReady, detectProviders, listPersonalSkills, localUser, openHooks, openMcp, openPlugins, openRules, openSkill, projectConfig, sharedHooksPath, sharedMcpPath, sharedPluginsPath, sharedRulesPath, sharedSkillsPath, type DiskDocument, type ProjectConfig, type AgentAccess, type ProviderId, type ProviderStatus, providerNames } from "./ipc";
 import { loadPrefs, usePrefs } from "./state/prefs";
 import { loadCurrent, loadTrusted, trustProject, loadRecent, openProject, tildePath, type Project } from "./state/projects";
 import { useAgent } from "./state/useAgent";
@@ -59,7 +59,8 @@ export default function App() {
   const [collapsed, setCollapsed] = useState(false);
   const [overlay, setOverlay] = useState(false);
   const [trusted, setTrusted] = useState<Record<string, string>>(loadTrusted);
-  const [config, setConfig] = useState<ProjectConfig | null>(null);
+  const [snapshot, setSnapshot] = useState<{ path: string; config: ProjectConfig } | null>(null);
+  const config = snapshot?.path === project?.path ? snapshot?.config : undefined;
   const [personalSkills, setPersonalSkills] = useState<[string, boolean][]>([]);
   const enabledSkills = personalSkills.filter(([, active]) => active);
   const refreshPersonalSkills = useCallback(async () => setPersonalSkills(await listPersonalSkills()), []);
@@ -77,7 +78,7 @@ export default function App() {
   }));
   const hasSharedConfig = hasRules || hasMcp || hasHooks || hasPlugins || skills.length > 0 || config?.problem?.startsWith(".phobos/") === true;
   const storedFp = project ? trusted[project.path] : undefined;
-  const trust: "yes" | "no" | "changed" = !storedFp ? "no" : storedFp === configFp ? "yes" : configFp === null ? "no" : "changed";
+  const trust = configFp === null ? "checking" : !storedFp ? "no" : storedFp === configFp ? "yes" : "changed";
   const access: Record<ProviderId, AgentAccess> = {
     claude: modes.claude === "plan" || trust === "yes" ? modes.claude ?? "edit" : "standard",
     codex: modes.codex ?? (trust === "yes" ? "auto" : "edit"),
@@ -108,6 +109,7 @@ export default function App() {
     return () => { void off.then((unlisten) => unlisten(), () => {}); };
   }, []);
 
+  const [signingIn, setSigningIn] = useState<ProviderId | null>(null);
   const rescan = useCallback(async () => {
     setProviders(null);
     const list = await detectProviders();
@@ -142,10 +144,13 @@ export default function App() {
   // Revalidar la confianza después de cada turno.
   useEffect(() => {
     let active = true;
-    setConfig(null);
-    if (project && !turnRunning) projectConfig(project.path).then((c) => { if (active) setConfig(c); }, () => {});
+    // La lectura en curso no revoca la aprobación. Rust comprueba la huella antes de cada envío.
+    if (projectPath) projectConfig(projectPath).then(
+      (config) => { if (active) setSnapshot({ path: projectPath, config }); },
+      () => { if (active) setSnapshot({ path: projectPath, config: { files: [], fingerprint: "", problem: "Could not read the project configuration" } }); },
+    );
     return () => { active = false; };
-  }, [project, turnRunning, mode, nav]);
+  }, [projectPath, turnRunning, mode, nav]);
 
   const use = (path: string) => { const r = openProject(path); setProject(r.current); setRecent(r.recent); setNav("chat"); setTaskBoard(false); };
   const openChat = (key: string) => { if (project) setActiveChats((current) => ({ ...current, [project.path]: key })); setMode("chat"); setNav("chat"); setTaskBoard(false); };
@@ -196,14 +201,14 @@ export default function App() {
   const onTrust = (reviewed: ProjectConfig) => {
     if (project) {
       setTrusted(trustProject(project.path, reviewed.fingerprint));
-      setConfig(reviewed);
+      setSnapshot({ path: project.path, config: reviewed });
     }
   };
   const running: Partial<Record<ProviderId, number>> = {};
   for (const c of Object.values(agents.chats)) if (c.turnId && c.lastTurn && !publishingGit(c)) running[c.lastTurn.provider] = (running[c.lastTurn.provider] ?? 0) + 1;
   const connected = providers?.filter(isReady).length ?? 0;
   const openSettings = (page: string) => { setSettingsPage(page); setNav("settings"); };
-  const pageProps: Pages.PageProps = { providers, user, projectPath, projectName: project?.name, go: setSettingsPage, pickFolder };
+  const pageProps: Pages.PageProps = { providers, user, projectPath, projectName: project?.name, go: setSettingsPage, pickFolder, signIn: setSigningIn };
   const page = () => {
     switch (settingsPage) {
       case "Overview": return <Pages.Overview {...pageProps} />;
@@ -227,7 +232,7 @@ export default function App() {
     <>
       {nav === "settings" && (
       <Settings page={settingsPage} setPage={setSettingsPage} back={() => setNav(view)}>
-        {settingsPage === "Connections" ? <Connections providers={providers} user={user} rescan={rescan} signIn={() => setSettingsPage("Sign-in methods")} />
+        {settingsPage === "Connections" ? <Connections providers={providers} user={user} rescan={rescan} signIn={setSigningIn} />
           : settingsPage === "Appearance" ? <Appearance />
           : settingsPage === "Rules" ? <SharedRules key={projectPath} project={projectPath} exists={hasRules} content={fileText(sharedRulesPath)} edit={(imported) => editShared(sharedRulesPath, openRules, imported)} />
           : settingsPage === "Skills" ? <SharedSkills key={projectPath} project={projectPath} skills={skills} personalSkills={personalSkills} refreshPersonalSkills={refreshPersonalSkills}
@@ -351,6 +356,14 @@ export default function App() {
         <div className="terminal-panel" style={{ height: "70vh" }}>
           <Suspense fallback={<span role="status">{t("Starting Claude Code…")}</span>}>
             <Terminal doctor project={t("Claude Code doctor") + " · ~"} close={agents.closeDoctor} />
+          </Suspense>
+        </div>
+      </dialog>}
+      {signingIn && <dialog className="dialog" aria-label={t("Sign in to {0}", providerNames[signingIn])} style={{ width: "90vw", maxWidth: 900 }}
+        ref={(node) => { if (node && !node.open) node.showModal(); }} onClose={() => { setSigningIn(null); void rescan(); }}>
+        <div className="terminal-panel" style={{ height: "70vh" }}>
+          <Suspense fallback={<span role="status">{t("Starting {0}…", providerNames[signingIn])}</span>}>
+            <Terminal login={signingIn} project={t("Sign in to {0}", providerNames[signingIn]) + " · ~"} close={() => { setSigningIn(null); void rescan(); }} />
           </Suspense>
         </div>
       </dialog>}

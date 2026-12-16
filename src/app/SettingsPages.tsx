@@ -29,6 +29,7 @@ export type PageProps = {
   go: (page: string) => void;
   pickFolder: () => void;
   chooseFolder?: () => void;
+  signIn?: (id: ProviderId) => void;
 };
 
 function Switch({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
@@ -486,11 +487,9 @@ export function Profile({ user }: PageProps) {
 }
 
 /* ---------- Sign-in methods ---------- */
-const LOGIN: Record<ProviderId, string> = { codex: "codex login", claude: "claude auth login", opencode: "opencode auth login", command: "cmd login" };
-
-export function SignIn({ providers }: PageProps) {
+export function SignIn({ providers, signIn }: PageProps) {
   return (
-    <Section title={t("Sign-in methods")} description={t("Phobos has no login of its own. Each provider signs in through its own CLI, and Phobos uses that session.")}>
+    <Section title={t("Sign-in methods")} description={t("Phobos has no account of its own. Each provider signs in through its own CLI in a terminal here. Claude Code and Codex keep a session just for Phobos, apart from the one in your terminal.")}>
       <section className="card" style={{ overflow: "hidden" }}>
         {IDS.map((id) => {
           const p = providers?.find((x) => x.id === id);
@@ -500,13 +499,13 @@ export function SignIn({ providers }: PageProps) {
               <span className="provider-chip"><span className="dot-6" style={{ background: providerColor(id) }} /><span>{providerNames[id]}</span></span>
               <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
                 <span style={state === "Signed in" ? { ...secondary, display: "inline-flex", gap: 6, alignItems: "center" } : muted}>{state === "Signed in" && <Icon name="check" />}{t(state)}</span>
-                {p?.binary && p.signed_in !== true && <span className="font-mono" style={{ ...muted, userSelect: "all" }}>{LOGIN[id]}</span>}
+                {p?.binary && p.signed_in !== true && signIn && <button type="button" className="btn btn-secondary" onClick={() => signIn(id)}>{t("Sign in")}</button>}
               </div>
             </div>
           );
         })}
       </section>
-      <p style={{ margin: 0, ...secondary }}>{t("Run the command in the integrated terminal, then rescan from Connections.")}</p>
+      <p style={{ margin: 0, ...secondary }}>{t("OpenCode and Command Code use the same session as in your terminal, so Phobos can’t tell whether you’re signed in.")}</p>
     </Section>
   );
 }

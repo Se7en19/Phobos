@@ -4,11 +4,11 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
-import { closeTerminal, readTerminal, resizeTerminal, startTerminal, writeTerminal } from "../ipc";
+import { closeTerminal, readTerminal, resizeTerminal, startTerminal, writeTerminal, type ProviderId } from "../ipc";
 import { Icon } from "../ui/Icon";
 import { loadPrefs } from "../state/prefs";
 
-export default function TerminalPane({ project, close, doctor = false }: { project: string; doctor?: boolean; close: () => void }) {
+export default function TerminalPane({ project, close, doctor = false, login }: { project: string; doctor?: boolean; login?: ProviderId; close: () => void }) {
   const host = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState("Starting…");
 
@@ -57,7 +57,7 @@ export default function TerminalPane({ project, close, doctor = false }: { proje
     });
 
     void (async () => {
-      const session = await startTerminal(project, terminal.cols, terminal.rows, prefs.shell, doctor);
+      const session = await startTerminal(project, terminal.cols, terminal.rows, prefs.shell, doctor, login);
       if (!active) { await closeTerminal(session); return; }
       id = session;
       await resizeTerminal(session, terminal.cols, terminal.rows);
@@ -74,7 +74,7 @@ export default function TerminalPane({ project, close, doctor = false }: { proje
           }));
         }
       }
-      if (active) setStatus(doctor ? "Diagnostic finished" : "Shell exited");
+      if (active) setStatus(login ? "Sign-in finished" : doctor ? "Diagnostic finished" : "Shell exited");
       if (id === session) { id = undefined; await closeTerminal(session); }
     })().catch(fail);
 
@@ -88,7 +88,7 @@ export default function TerminalPane({ project, close, doctor = false }: { proje
       resize.dispose();
       terminal.dispose();
     };
-  }, [project, doctor]);
+  }, [project, doctor, login]);
 
   return (
     <>

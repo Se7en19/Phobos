@@ -18,3 +18,4 @@ DESIGN_STICH/
 .impeccable/
 graphify-out/
 docs/
+__pycache__/

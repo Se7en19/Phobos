@@ -85,7 +85,7 @@ function Working() {
   );
 }
 
-function Assistant({ m, onRetry }: { m: Extract<Msg, { role: "assistant" }>; onRetry?: () => void }) {
+function Assistant({ m, access, onRetry }: { access: AgentAccess; m: Extract<Msg, { role: "assistant" }>; onRetry?: () => void }) {
   const { timeFormat } = usePrefs();
   const streaming = m.status === "streaming";
   const parts = timeline(m);
@@ -93,7 +93,7 @@ function Assistant({ m, onRetry }: { m: Extract<Msg, { role: "assistant" }>; onR
   return (
     <div className="turn">
       {parts.map((part, i) => "text" in part
-        ? <StreamingMessage key={i} content={part.text} streaming={streaming && i === parts.length - 1} />
+        ? <StreamingMessage key={i} content={part.text} reviewDiff={access !== "auto" && m.status === "done" && !m.local} streaming={streaming && i === parts.length - 1} />
         : <ToolRow key={i} tool={part.tool} running={streaming && part.tool.output === undefined && (!!part.tool.id || i === parts.length - 1)} />)}
       {streaming && <Working />}
       {m.status === "error" && (
@@ -120,7 +120,7 @@ function Assistant({ m, onRetry }: { m: Extract<Msg, { role: "assistant" }>; onR
   );
 }
 
-function Conversation({ agent, access }: { agent: Agent; access: AgentAccess }) {
+function Conversation({ agent, access }: { agent: Agent; access: AccessModes }) {
   const end = useRef<HTMLDivElement>(null);
   const n = agent.chat.messages.length;
   const last = agent.chat.messages[n - 1];
@@ -134,7 +134,7 @@ function Conversation({ agent, access }: { agent: Agent; access: AgentAccess }) 
           m.role === "user" ? (
             <UserMessage key={i} message={m} />
           ) : (
-            <Assistant key={i} m={m} onRetry={i === n - 1 && !m.local ? () => agent.retry(access) : undefined} />
+            <Assistant key={i} m={m} access={access[m.provider]} onRetry={i === n - 1 && !m.local ? () => agent.retry(access[m.provider]) : undefined} />
           ),
         )}
         {agent.chat.steers?.map((steer) => (
@@ -158,9 +158,7 @@ export function Chat(p: { project: Project | null; recent: Project[]; user: stri
   useEffect(() => { if (empty && !wasEmpty.current) setSeed(Math.random()); wasEmpty.current = empty; }, [empty]);
   if (!p.project) return <NoProject recent={p.recent} user={p.user} open={p.open} openRecent={p.openRecent} />;
   const composer = <Composer project={p.project} recent={p.recent} user={p.user} openProject={p.openRecent} pickFolder={p.open} providers={p.providers} agent={p.agent} access={p.access} setAccess={p.setAccess} openSettings={p.openSettings} />;
-  const lastProvider = p.agent.chat.lastTurn?.provider;
-  const retryAccess = lastProvider ? p.access[lastProvider] : "standard";
-  if (!empty) return (<><Conversation agent={p.agent} access={retryAccess} />{composer}</>);
+  if (!empty) return (<><Conversation agent={p.agent} access={p.access} />{composer}</>);
   // Chat nuevo: la barra queda en el centro y el saludo sobre ella.
   return (
     <main className="scroll-area chat-hero">

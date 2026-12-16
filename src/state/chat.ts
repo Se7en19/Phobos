@@ -2,6 +2,8 @@ import { t } from "@/state/i18n";
 // Estado de un chat y reducer de los eventos que emite el núcleo Rust (agent.rs).
 import { providerNames, type AgentAccess, type ProviderId } from "../ipc";
 
+export type TurnUsage = { tokens?: number; context?: { input: number; cache: number; output: number; limit: number | null } };
+
 export type AgentEvent =
   | { kind: "session"; session_id: string }
   | { kind: "text"; text: string }
@@ -9,7 +11,7 @@ export type AgentEvent =
   | { kind: "tool"; name: string; summary: string; id?: string; command?: string }
   | { kind: "tool_result"; id: string; output: string; failed: boolean }
   | { kind: "steered"; id: string }
-  | { kind: "done"; tokens?: number; ok: boolean; error: string | null; cost_usd: number | null; duration_ms: number | null };
+  | TurnUsage & { kind: "done"; ok: boolean; error: string | null; cost_usd: number | null; duration_ms: number | null };
 
 /** at: cuánto texto había cuando se llamó, para pintarla en su sitio. output vacío = sin salida. */
 export type Tool = { name: string; summary: string; thought?: boolean; id?: string; command?: string; output?: string; failed?: boolean; at?: number };
@@ -22,7 +24,7 @@ export type Msg =
 export type Shown = { text: string; files: string[]; pasted: Record<string, string> };
 export type TurnRequest = { provider: ProviderId; prompt: string; shown?: Shown; model?: string; modelBeforeAuto?: string; effort?: string; images?: string[]; planPath?: string; skill?: string };
 export type FollowUp = { id: string; request: TurnRequest; access: AgentAccess; trustedFingerprint?: string };
-export type ChatState = { messages: Msg[]; sessionId?: string; turnId?: string; lastTurn?: TurnRequest; projectPath?: string; updatedAt?: number; followUps?: FollowUp[]; followUpsPaused?: boolean;
+export type ChatState = { usage?: TurnUsage; messages: Msg[]; sessionId?: string; turnId?: string; lastTurn?: TurnRequest; projectPath?: string; updatedAt?: number; followUps?: FollowUp[]; followUpsPaused?: boolean;
   /** Enviados al turno en curso y aún sin leer por el agente. */
   steers?: FollowUp[] };
 export const emptyChat: ChatState = { messages: [] };
@@ -83,6 +85,7 @@ export function startTurn(s: ChatState, request: TurnRequest, turnId: string, lo
     ...s,
     turnId,
     lastTurn: request,
+    usage: local || s.lastTurn?.provider === request.provider ? s.usage : undefined,
     followUps: followUpId ? s.followUps?.filter((item) => item.id !== followUpId) : s.followUps,
     sessionId: s.lastTurn?.provider === request.provider ? s.sessionId : undefined,
     messages: [...s.messages, userMsg(request), { role: "assistant", provider: request.provider, text: "", tools: [], status: "streaming", local }],
@@ -163,6 +166,7 @@ export function applyEvent(s: ChatState, ev: AgentEvent): ChatState {
   const followUps = unread.length ? [...unread, ...(s.followUps ?? [])] : s.followUps;
   return {
     ...s, turnId: done ? undefined : s.turnId,
+    usage: done && !last.local ? { tokens: ev.tokens, context: ev.context } : s.usage,
     steers: done ? undefined : s.steers,
     followUps,
     followUpsPaused: s.followUpsPaused || (done && !ev.ok && !!followUps?.length),
@@ -228,7 +232,7 @@ export function restoreChats(raw: unknown): Record<string, ChatState> {
       const access = item.access ?? (typeof legacy.autoEdit === "boolean" ? legacy.autoEdit ? "edit" : "standard" : undefined);
       return access === "standard" || access === "edit" || access === "plan" || access === "auto" ? [{ ...item, access }] : [];
     }) : undefined;
-    out[key] = { messages, sessionId: c.sessionId, lastTurn: c.lastTurn, projectPath: c.projectPath, updatedAt: c.updatedAt, followUps, followUpsPaused: !!followUps?.length };
+    out[key] = { messages, usage: c.usage, sessionId: c.sessionId, lastTurn: c.lastTurn, projectPath: c.projectPath, updatedAt: c.updatedAt, followUps, followUpsPaused: !!followUps?.length };
   }
   return out;
 }

@@ -6,6 +6,7 @@ import { modelEffort, useModelCatalog } from "./ModelPicker";
 import { updatePrefs, usePrefs } from "../state/prefs";
 import { TrustDialog } from "./TrustDialog";
 import { nextMode } from "./AgentMenus";
+import { AIContextMeter } from "@/components/ui/kokonut-ai-context-meter";
 import AIComposer from "@/components/ui/ai-prompt-composer-with-model-selector";
 import { Popover } from "../ui/Popover";
 import { Viewer } from "../ui/Viewer";
@@ -18,7 +19,7 @@ import { canSteer, expandPastedText, mentionedSkill, preservesPastedMarkers, pub
 import { gitPublishRequest } from "../state/git";
 
 export const chatProviders: ProviderId[] = ["claude", "codex", "opencode", "command"];
-export type Agent = { chat: ChatState; trust: "yes" | "no" | "changed"; hasSharedConfig: boolean; skills: string[]; onTrust: (config: ProjectConfig) => void; send: (request: TurnRequest, access: AgentAccess) => void; stop: () => void; retry: (access: AgentAccess) => void; removeFollowUp: (id: string) => void; resumeFollowUps: () => void };
+export type Agent = { chat: ChatState; trust: "yes" | "no" | "changed" | "checking"; hasSharedConfig: boolean; skills: string[]; onTrust: (config: ProjectConfig) => void; send: (request: TurnRequest, access: AgentAccess) => void; stop: () => void; retry: (access: AgentAccess) => void; removeFollowUp: (id: string) => void; resumeFollowUps: () => void };
 export type AccessModes = Record<ProviderId, AgentAccess>;
 
 const rel = (project: Project, f: string) => (f.startsWith(`${project.path}/`) ? f.slice(project.path.length + 1) : f);
@@ -183,7 +184,7 @@ export function Composer({ project, recent, user, providers, agent, access, setA
 
   return (
     <section aria-label={t("Task composer")} className="composer-wrap">
-      {(claude || agent.hasSharedConfig) && agent.trust !== "yes" && (
+      {(claude || agent.hasSharedConfig) && !trusted && agent.trust !== "checking" && (
         <div className="chat-col banner" role="status" style={{ marginBottom: 12 }}>
           <div style={{ fontSize: 13 }}>
             <div style={{ fontWeight: 500 }}>{agent.trust === "changed" ? t("Project settings changed since you trusted them") : t("Review project settings")}</div>
@@ -275,6 +276,7 @@ export function Composer({ project, recent, user, providers, agent, access, setA
               )}
             </Popover>
           </div>
+          {!handoff && agent.chat.usage && <AIContextMeter usage={agent.chat.usage} model={last?.model || providerNames[provider]} />}
         </div>
         {status && <span className="tray-status tabular-nums" aria-live="polite">{status}</span>}
       </div>

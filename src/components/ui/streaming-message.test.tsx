@@ -55,3 +55,29 @@ test("mantiene la tabla desde la primera fila y no modifica el texto de una cerc
   }
   expect(renderToStaticMarkup(<StreamingMessage content={"~~~\n| Día | Total |"} streaming />)).not.toContain("<table>");
 });
+
+test("los parches permiten revisión explícita y conservan la vista de solo lectura mientras se escriben", () => {
+  const content = "~~~patch\n--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n+new\n~~~";
+  const render = (reviewDiff: boolean, streaming = false) => renderToStaticMarkup(
+    <StreamingMessage content={streaming ? content.slice(0, -4) : content} reviewDiff={reviewDiff} streaming={streaming} />
+  );
+  const review = render(true);
+  expect(review).toContain("Accept all");
+  expect(review).toContain("Reject all");
+  expect(review.match(/data-diff-line="add"/g)).toHaveLength(1);
+  expect(review.match(/data-diff-line="remove"/g)).toHaveLength(1);
+  for (const html of [render(false), render(true, true)]) {
+    expect(html).toContain("Split view");
+    expect(html).not.toMatch(/Accept all|Reject all/);
+  }
+});
+
+test("muestra todos los archivos del parche y conserva los fragmentos sin encabezado", () => {
+  const patch = ["one.ts", "two.ts"].map(path => `--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-before\n+after`).join("\n");
+  const html = renderToStaticMarkup(<StreamingMessage content={`~~~diff\n${patch}\n~~~`} reviewDiff />);
+  expect(html.match(/data-slot="diff-viewer"/g)).toHaveLength(2);
+  expect(html.match(/Accept all/g)).toHaveLength(2);
+  const fragment = renderToStaticMarkup(<StreamingMessage content={"~~~diff\n-old\n+new\n~~~"} />);
+  expect(fragment).toContain('data-diff-line="add"');
+  expect(fragment).not.toContain("Reject all");
+});

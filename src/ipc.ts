@@ -79,7 +79,7 @@ export const exportRules = (project: string, filename: "AGENTS.md" | "CLAUDE.md"
   invoke<void>("editor_export_rules", { project, filename, revision });
 export const saveDocument = (project: string, path: string, body: DiskDocument) => invoke<string>("editor_save", { project, path, ...body });
 
-export const startTerminal = (project: string, cols: number, rows: number, shell?: string, doctor = false) => invoke<number>("terminal_start", { project, cols, rows, doctor, shell: shell || null });
+export const startTerminal = (project: string, cols: number, rows: number, shell?: string, doctor = false, login?: ProviderId) => invoke<number>("terminal_start", { project, cols, rows, doctor, login: login ?? null, shell: shell || null });
 export const terminalShells = () => invoke<string[]>("terminal_shells");
 export type AppInfo = { version: string; arch: string; data_dir: string; cache_dir: string };
 export const appInfo = () => invoke<AppInfo>("app_info");

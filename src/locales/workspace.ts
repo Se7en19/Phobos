@@ -101,6 +101,7 @@ export default {
   "Yesterday": ["Ayer","昨天","कल","أمس"],
   "{0}d ago": ["Hace {0} días","{0} 天前","{0} दिन पहले","قبل {0} ي"],
   "Starting…": ["Iniciando…","启动中…","शुरू हो रहा है…","جارٍ البدء…"],
+  "Sign-in finished": ["Inicio de sesión terminado","登录已完成","साइन इन पूरा हुआ","اكتمل تسجيل الدخول"],
   "Diagnostic finished": ["Diagnóstico terminado","诊断已完成","जाँच पूरी हुई","اكتمل التشخيص"],
   "Shell exited": ["Terminó la sesión del shell","Shell 已退出","शेल बंद हुआ","انتهت جلسة الصدفة"],
   "Copy": ["Copiar","复制","कॉपी करें","نسخ"],

@@ -1,0 +1,259 @@
+/* chatcn · https://chatcn.dev/docs/license */
+@theme inline {
+  --color-chatcn-bg: var(--chatcn-bg);
+  --color-chatcn-bg-subtle: var(--chatcn-bg-subtle);
+  --color-chatcn-card: var(--chatcn-card);
+  --color-chatcn-inset: var(--chatcn-inset);
+  --color-chatcn-diff-add-bg: var(--chatcn-diff-add-bg);
+  --color-chatcn-diff-add-word-bg: var(--chatcn-diff-add-word-bg);
+  --color-chatcn-diff-add-gutter: var(--chatcn-diff-add-gutter);
+  --color-chatcn-diff-add-fg: var(--chatcn-diff-add-fg);
+  --color-chatcn-diff-del-bg: var(--chatcn-diff-del-bg);
+  --color-chatcn-diff-del-word-bg: var(--chatcn-diff-del-word-bg);
+  --color-chatcn-diff-del-gutter: var(--chatcn-diff-del-gutter);
+  --color-chatcn-diff-del-fg: var(--chatcn-diff-del-fg);
+  --color-chatcn-alpha-100: var(--chatcn-alpha-100);
+  --color-chatcn-alpha-200: var(--chatcn-alpha-200);
+  --color-chatcn-alpha-300: var(--chatcn-alpha-300);
+  --color-chatcn-alpha-400: var(--chatcn-alpha-400);
+  --color-chatcn-alpha-500: var(--chatcn-alpha-500);
+  --color-chatcn-fg: var(--chatcn-fg);
+  --color-chatcn-fg-muted: var(--chatcn-fg-muted);
+  --color-chatcn-fg-subtle: var(--chatcn-fg-subtle);
+  --color-chatcn-border: var(--chatcn-border);
+  --color-chatcn-border-strong: var(--chatcn-border-strong);
+  --color-chatcn-fill: var(--chatcn-fill);
+  --color-chatcn-fill-hover: var(--chatcn-fill-hover);
+  --color-chatcn-accent: var(--chatcn-accent);
+  --color-chatcn-primary: var(--chatcn-primary);
+  --color-chatcn-primary-fg: var(--chatcn-primary-fg);
+  --color-chatcn-primary-hover: var(--chatcn-primary-hover);
+  --shadow-chatcn-border: var(--chatcn-shadow-border);
+  --shadow-chatcn-xs: var(--chatcn-shadow-xs);
+  --shadow-chatcn-sm: var(--chatcn-shadow-sm);
+  --shadow-chatcn-md: var(--chatcn-shadow-md);
+  --shadow-chatcn-lg: var(--chatcn-shadow-lg);
+  --radius-chatcn-xs: var(--chatcn-radius-xs);
+  --radius-chatcn-sm: var(--chatcn-radius-sm);
+  --radius-chatcn-md: var(--chatcn-radius-md);
+  --radius-chatcn-lg: var(--chatcn-radius-lg);
+  --ease-chatcn-out: var(--chatcn-ease-out);
+  --ease-chatcn-standard: var(--chatcn-ease-standard);
+}
+@utility chatcn-text-12 {
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0em;
+}
+@utility chatcn-text-13 {
+  font-size: 13px;
+  line-height: 20px;
+  letter-spacing: 0em;
+}
+@utility chatcn-text-14 {
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: -0.003em;
+}
+@keyframes chatcn-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+
+  to {
+    background-position: 0% 0;
+  }
+
+}
+@keyframes chatcn-swap {
+  from {
+    opacity: 0;
+    scale: 0.8;
+    filter: blur(2px);
+  }
+
+  to {
+    opacity: 1;
+    scale: 1;
+    filter: blur(0);
+  }
+
+}
+@keyframes chatcn-caret-blink {
+  0%, 100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0;
+  }
+
+}
+@utility chatcn-focus {
+  &:focus-visible {
+    outline: 2px solid var(--chatcn-accent);
+    outline-offset: 2px;
+  }
+
+}
+@utility chatcn-press {
+  transition: transform 150ms var(--chatcn-ease-out);
+  &:active {
+    transform: scale(var(--chatcn-press-scale));
+    transition-duration: 100ms;
+  }
+
+}
+@utility chatcn-shimmer {
+  color: transparent;
+  background-image: linear-gradient(90deg, var(--chatcn-fg-subtle) 0%, var(--chatcn-fg-subtle) 40%, var(--chatcn-fg) 50%, var(--chatcn-fg-subtle) 60%, var(--chatcn-fg-subtle) 100%);
+  background-size: 250% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  animation: chatcn-shimmer 1.6s linear infinite;
+}
+@utility chatcn-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--chatcn-scrollbar) transparent;
+  &:hover {
+    scrollbar-color: var(--chatcn-scrollbar-hover) transparent;
+  }
+
+  &::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  &::-webkit-scrollbar-track, &::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background-color: var(--chatcn-scrollbar);
+    background-clip: content-box;
+    border: 3px solid transparent;
+    border-radius: 9999px;
+  }
+
+  &::-webkit-scrollbar-thumb:hover {
+    background-color: var(--chatcn-scrollbar-hover);
+  }
+
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --chatcn-press-scale: 1;
+    --chatcn-press-scale-icon: 1;
+    --chatcn-enter-scale: 1;
+  }
+
+  .chatcn-shimmer {
+    animation: none;
+    color: var(--chatcn-fg-subtle);
+    background-image: none;
+  }
+
+  .chatcn-spin {
+    animation-duration: 1.2s;
+  }
+
+}
+:root {
+  --chatcn-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --chatcn-ease-standard: ease;
+  --chatcn-press-scale: 0.97;
+  --chatcn-press-scale-icon: 0.94;
+  --chatcn-enter-scale: 0.96;
+  --chatcn-radius-xs: 4px;
+  --chatcn-radius-sm: 6px;
+  --chatcn-radius-md: 8px;
+  --chatcn-radius-lg: 12px;
+  --chatcn-bg: oklch(1 0 0);
+  --chatcn-bg-subtle: oklch(0.985 0 0);
+  --chatcn-card: oklch(1 0 0);
+  --chatcn-inset: oklch(0.975 0 0);
+  --chatcn-diff-add-bg: oklch(0.720 0.170 150 / 0.13);
+  --chatcn-diff-add-word-bg: oklch(0.720 0.170 150 / 0.32);
+  --chatcn-diff-add-gutter: oklch(0.720 0.170 150 / 0.22);
+  --chatcn-diff-add-fg: oklch(0.500 0.130 150);
+  --chatcn-diff-del-bg: oklch(0.660 0.200 25 / 0.10);
+  --chatcn-diff-del-word-bg: oklch(0.660 0.200 25 / 0.26);
+  --chatcn-diff-del-gutter: oklch(0.660 0.200 25 / 0.18);
+  --chatcn-diff-del-fg: oklch(0.540 0.200 27);
+  --chatcn-gray-100: oklch(0.970 0 0);
+  --chatcn-gray-200: oklch(0.950 0 0);
+  --chatcn-gray-400: oklch(0.910 0 0);
+  --chatcn-gray-600: oklch(0.800 0 0);
+  --chatcn-gray-800: oklch(0.525 0 0);
+  --chatcn-gray-900: oklch(0.440 0 0);
+  --chatcn-gray-1000: oklch(0.145 0 0);
+  --chatcn-alpha-100: oklch(0 0 0 / 0.03);
+  --chatcn-alpha-200: oklch(0 0 0 / 0.05);
+  --chatcn-alpha-300: oklch(0 0 0 / 0.08);
+  --chatcn-alpha-400: oklch(0 0 0 / 0.1);
+  --chatcn-alpha-500: oklch(0 0 0 / 0.14);
+  --chatcn-alpha-600: oklch(0 0 0 / 0.2);
+  --chatcn-fg: var(--chatcn-gray-1000);
+  --chatcn-fg-muted: var(--chatcn-gray-900);
+  --chatcn-fg-subtle: var(--chatcn-gray-800);
+  --chatcn-border: var(--chatcn-gray-400);
+  --chatcn-border-strong: var(--chatcn-gray-600);
+  --chatcn-fill: var(--chatcn-gray-100);
+  --chatcn-fill-hover: var(--chatcn-gray-200);
+  --chatcn-scrollbar: var(--chatcn-alpha-500);
+  --chatcn-scrollbar-hover: var(--chatcn-alpha-600);
+  --chatcn-accent: var(--chatcn-gray-1000);
+  --chatcn-primary: var(--chatcn-gray-1000);
+  --chatcn-primary-fg: var(--chatcn-bg);
+  --chatcn-primary-hover: var(--chatcn-gray-900);
+  --chatcn-shadow-border: 0 0 0 1px oklch(0 0 0 / 0.08);
+  --chatcn-shadow-xs: 0 0 0 1px oklch(0 0 0 / 0.08), 0 1px 2px oklch(0 0 0 / 0.04);
+  --chatcn-shadow-sm: 0 0 0 1px oklch(0 0 0 / 0.06), 0 1px 2px -1px oklch(0 0 0 / 0.06), 0 2px 4px oklch(0 0 0 / 0.04);
+  --chatcn-shadow-md: 0 0 0 1px oklch(0 0 0 / 0.06), 0 2px 4px -1px oklch(0 0 0 / 0.06), 0 8px 16px -4px oklch(0 0 0 / 0.08);
+  --chatcn-shadow-lg: 0 0 0 1px oklch(0 0 0 / 0.06), 0 4px 8px -2px oklch(0 0 0 / 0.06), 0 16px 32px -8px oklch(0 0 0 / 0.12);
+}
+[data-theme="dark"] {
+  --chatcn-bg: oklch(0.145 0 0);
+  --chatcn-bg-subtle: oklch(0.178 0 0);
+  --chatcn-card: oklch(0.175 0 0);
+  --chatcn-inset: oklch(0.155 0 0);
+  --chatcn-diff-add-bg: oklch(0.700 0.160 152 / 0.12);
+  --chatcn-diff-add-word-bg: oklch(0.700 0.160 152 / 0.30);
+  --chatcn-diff-add-gutter: oklch(0.700 0.160 152 / 0.20);
+  --chatcn-diff-add-fg: oklch(0.780 0.150 152);
+  --chatcn-diff-del-bg: oklch(0.640 0.190 22 / 0.13);
+  --chatcn-diff-del-word-bg: oklch(0.640 0.190 22 / 0.32);
+  --chatcn-diff-del-gutter: oklch(0.640 0.190 22 / 0.22);
+  --chatcn-diff-del-fg: oklch(0.740 0.160 22);
+  --chatcn-gray-100: oklch(0.195 0 0);
+  --chatcn-gray-200: oklch(0.225 0 0);
+  --chatcn-gray-400: oklch(0.285 0 0);
+  --chatcn-gray-600: oklch(0.410 0 0);
+  --chatcn-gray-800: oklch(0.620 0 0);
+  --chatcn-gray-900: oklch(0.720 0 0);
+  --chatcn-gray-1000: oklch(0.970 0 0);
+  --chatcn-alpha-100: oklch(1 0 0 / 0.04);
+  --chatcn-alpha-200: oklch(1 0 0 / 0.06);
+  --chatcn-alpha-300: oklch(1 0 0 / 0.09);
+  --chatcn-alpha-400: oklch(1 0 0 / 0.11);
+  --chatcn-alpha-500: oklch(1 0 0 / 0.16);
+  --chatcn-alpha-600: oklch(1 0 0 / 0.24);
+  --chatcn-fg: var(--chatcn-gray-1000);
+  --chatcn-fg-muted: var(--chatcn-gray-900);
+  --chatcn-fg-subtle: var(--chatcn-gray-800);
+  --chatcn-border: var(--chatcn-gray-400);
+  --chatcn-border-strong: var(--chatcn-gray-600);
+  --chatcn-fill: var(--chatcn-gray-100);
+  --chatcn-fill-hover: var(--chatcn-gray-200);
+  --chatcn-scrollbar: var(--chatcn-alpha-500);
+  --chatcn-scrollbar-hover: var(--chatcn-alpha-600);
+  --chatcn-accent: var(--chatcn-gray-1000);
+  --chatcn-primary: var(--chatcn-gray-1000);
+  --chatcn-primary-fg: var(--chatcn-bg);
+  --chatcn-primary-hover: var(--chatcn-gray-900);
+  --chatcn-shadow-border: 0 0 0 1px oklch(1 0 0 / 0.08);
+  --chatcn-shadow-xs: 0 0 0 1px oklch(1 0 0 / 0.08), 0 1px 2px oklch(0 0 0 / 0.4);
+  --chatcn-shadow-sm: 0 0 0 1px oklch(1 0 0 / 0.08), inset 0 1px 0 oklch(1 0 0 / 0.03), 0 2px 4px oklch(0 0 0 / 0.4);
+  --chatcn-shadow-md: 0 0 0 1px oklch(1 0 0 / 0.09), inset 0 1px 0 oklch(1 0 0 / 0.04), 0 8px 16px -4px oklch(0 0 0 / 0.5);
+  --chatcn-shadow-lg: 0 0 0 1px oklch(1 0 0 / 0.1), inset 0 1px 0 oklch(1 0 0 / 0.05), 0 16px 32px -8px oklch(0 0 0 / 0.6);
+}

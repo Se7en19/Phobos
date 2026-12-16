@@ -31,15 +31,22 @@ struct Provider {
     id: ProviderId,
     name: &'static str,
     bins: &'static [&'static str],
-    /// Archivo cuya existencia indica sesión iniciada, relativo a $HOME. Nunca se lee.
+    /// Archivo cuya existencia indica sesión iniciada, relativo a la carpeta de datos de Phobos. Nunca se lee.
     auth_file: Option<&'static str>,
+    /// Variable que apunta el CLI a su carpeta propia dentro de la de Phobos, y esa carpeta.
+    own_home: Option<(&'static str, &'static str)>,
+    login: &'static [&'static str],
 }
 
 const PROVIDERS: &[Provider] = &[
-    Provider { id: ProviderId::Codex, name: "Codex", bins: &["codex"], auth_file: Some(".codex/auth.json") },
-    Provider { id: ProviderId::Claude, name: "Claude Code", bins: &["claude"], auth_file: Some(".claude/.credentials.json") },
-    Provider { id: ProviderId::Opencode, name: "OpenCode", bins: &["opencode2", "opencode"], auth_file: None },
-    Provider { id: ProviderId::Command, name: "Command Code", bins: &["command-code", "commandcode", "cmd"], auth_file: None },
+    Provider { id: ProviderId::Codex, name: "Codex", bins: &["codex"], auth_file: Some("codex/auth.json"),
+        own_home: Some(("CODEX_HOME", "codex")), login: &["login"] },
+    Provider { id: ProviderId::Claude, name: "Claude Code", bins: &["claude"], auth_file: Some("claude/.credentials.json"),
+        own_home: Some(("CLAUDE_CONFIG_DIR", "claude")), login: &["auth", "login"] },
+    // ponytail: OpenCode y Command Code guardan la sesión en su carpeta de siempre; moverla exigiría cambiar
+    // XDG_DATA_HOME, que arrastra todo lo demás del CLI.
+    Provider { id: ProviderId::Opencode, name: "OpenCode", bins: &["opencode2", "opencode"], auth_file: None, own_home: None, login: &["auth", "login"] },
+    Provider { id: ProviderId::Command, name: "Command Code", bins: &["command-code", "commandcode", "cmd"], auth_file: None, own_home: None, login: &["login"] },
 ];
 
 impl ProviderId {
@@ -62,6 +69,24 @@ impl ProviderId {
         matches!((parts.next(), parts.next(), parts.next()),
             (Some(Ok(2)), Some(Ok(minor)), Some(Ok(patch))) if (minor, patch) >= (5, 1))
     }
+}
+
+pub type LoginCommand = (PathBuf, &'static [&'static str], Option<(&'static str, PathBuf)>);
+
+/// What the sign-in terminal runs: the CLI, its login arguments and, for a provider with its own
+/// folder in Phobos, the variable that points the session there (the folder is created).
+pub fn login_command(id: ProviderId) -> Result<LoginCommand, String> {
+    let p = id.info();
+    let bin = id.binary().ok_or_else(|| format!("{} is not installed", p.name))?;
+    let home = match p.own_home {
+        Some((var, dir)) => {
+            let dir = DATA_DIR.get().ok_or("Phobos data folder unavailable")?.join(dir);
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            Some((var, dir))
+        }
+        None => None,
+    };
+    Ok((bin, p.login, home))
 }
 
 static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -141,8 +166,8 @@ fn check(p: &Provider) -> ProviderStatus {
     let binary = p.id.binary();
     let version = binary.as_deref().and_then(|bin| run_version(bin, None));
     let chat_supported = p.id.chat_supported(version.as_deref());
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let signed_in = binary.as_ref().and(p.auth_file).zip(home).map(|(f, h)| h.join(f).exists());
+    // The session Phobos itself uses, not the CLI's usual one.
+    let signed_in = binary.as_ref().and(p.auth_file).zip(DATA_DIR.get()).map(|(f, d)| d.join(f).exists());
     ProviderStatus {
         id: p.id,
         name: p.name,

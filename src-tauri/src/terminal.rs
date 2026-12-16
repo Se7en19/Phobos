@@ -1,7 +1,7 @@
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     mpsc, Arc, Mutex,
@@ -20,7 +20,7 @@ struct Session {
 }
 
 impl Session {
-    fn open(project: &Path, shell: &Path, size: PtySize, doctor: bool) -> Result<Self, String> {
+    fn open(project: &Path, shell: &Path, size: PtySize, args: &[&str], env: Option<(&str, PathBuf)>) -> Result<Self, String> {
         if !project.is_absolute() || !project.is_dir() {
             return Err("Choose a project folder first".into());
         }
@@ -31,7 +31,12 @@ impl Session {
         let input = pair.master.take_writer().map_err(|e| e.to_string())?;
         let mut command = CommandBuilder::new(shell);
         command.cwd(project);
-        if doctor { command.arg("/doctor"); }
+        command.args(args);
+        if let Some((var, dir)) = env {
+            // Phobos's own folder for the CLI; the personal plugin list would point back at ~/.claude.
+            command.env(var, dir);
+            command.env_remove("CLAUDE_CODE_PLUGIN_DIRS");
+        }
         command.env("TERM", "xterm-256color");
         let child = pair
             .slave
@@ -153,6 +158,7 @@ pub async fn terminal_start(
     rows: u16,
     shell: Option<String>,
     doctor: Option<bool>,
+    login: Option<crate::providers::ProviderId>,
 ) -> Result<u64, String> {
     let terminals = Arc::clone(&terminals);
     tauri::async_runtime::spawn_blocking(move || {
@@ -164,17 +170,19 @@ pub async fn terminal_start(
         let shell = shell.filter(|s| installed_shells().contains(s)).map(Into::into)
             .or_else(|| std::env::var_os("SHELL").filter(|s| Path::new(s).is_absolute()))
             .unwrap_or_else(|| "/bin/sh".into());
-        let doctor = doctor.unwrap_or(false);
-        let (project, shell) = if doctor {
-            // Run the built-in slash command outside the unreviewed workspace.
-            let home = std::env::var("HOME").map_err(|_| "Missing home directory")?;
+        // The doctor and the sign-in run a CLI directly, outside the unreviewed workspace.
+        let home = || std::env::var("HOME").map_err(|_| "Missing home directory".to_string());
+        let (project, shell, args, env): (String, std::ffi::OsString, &[&str], _) = if let Some(id) = login {
+            let (bin, args, env) = crate::providers::login_command(id)?;
+            (home()?, bin.into_os_string(), args, env)
+        } else if doctor.unwrap_or(false) {
             let exe = crate::providers::ProviderId::Claude.binary().ok_or("Claude Code is not installed")?;
-            (home, exe.into_os_string())
-        } else { (project, shell) };
+            (home()?, exe.into_os_string(), &["/doctor"], None)
+        } else { (project, shell, &[], None) };
         let session = Session::open(
             Path::new(&project),
             Path::new(&shell),
-            dimensions(cols, rows), doctor,
+            dimensions(cols, rows), args, env,
         )?;
         let id = terminals.next.fetch_add(1, Ordering::Relaxed);
         sessions.insert(id, Arc::new(session));
@@ -241,15 +249,25 @@ mod tests {
     #[test]
     fn doctor_launches_the_interactive_slash_command() {
         let dir = std::env::current_dir().unwrap();
-        let session = Session::open(&dir,Path::new("/bin/echo"),dimensions(80,24),true).unwrap();
+        let session = Session::open(&dir,Path::new("/bin/echo"),dimensions(80,24),&["/doctor"],None).unwrap();
         let frame = session.read();
         assert!(String::from_utf8_lossy(&frame).contains("/doctor"));
     }
 
     #[test]
+    fn sign_in_points_the_cli_at_phobos_folder() {
+        let dir = std::env::current_dir().unwrap();
+        let session = Session::open(&dir, Path::new("/bin/sh"), dimensions(80, 24),
+            &["-c", "echo \"home=$CLAUDE_CONFIG_DIR plugins=${CLAUDE_CODE_PLUGIN_DIRS:-none}\""],
+            Some(("CLAUDE_CONFIG_DIR", PathBuf::from("/phobos/claude")))).unwrap();
+        let frame = session.read();
+        assert!(String::from_utf8_lossy(&frame).contains("home=/phobos/claude plugins=none"));
+    }
+
+    #[test]
     fn terminal_shell_reads_input_and_returns_output_from_project() {
         let dir = std::env::current_dir().unwrap();
-        let session = Session::open(&dir, Path::new("/bin/sh"), dimensions(80, 24), false).unwrap();
+        let session = Session::open(&dir, Path::new("/bin/sh"), dimensions(80, 24), &[], None).unwrap();
         session
             .write(
                 "head -c 131072 /dev/zero | tr '\\000' x; printf 'PHOBOS:%s\\n' \"$PWD\"; exit\n",

@@ -19,7 +19,7 @@ function Status({ p }: { p: ProviderStatus }) {
   );
 }
 
-function Card({ p, user, test, tested, signIn }: { p: ProviderStatus; user: string; test: () => void; tested?: number | null; signIn: () => void }) {
+function Card({ p, user, test, tested, signIn }: { p: ProviderStatus; user: string; test: () => void; tested?: number | null; signIn: (id: ProviderStatus["id"]) => void }) {
   return (
     <article className="conn-card">
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
@@ -38,7 +38,7 @@ function Card({ p, user, test, tested, signIn }: { p: ProviderStatus; user: stri
         {!p.binary ? (
           <button type="button" className="btn btn-secondary" disabled title={t("Install it with your package manager, then rescan")}>{t("Install CLI")}</button>
         ) : p.signed_in === false ? (
-          <button type="button" className="btn btn-primary" onClick={signIn}>{t("Sign in")}</button>
+          <button type="button" className="btn btn-primary" onClick={() => signIn(p.id)}>{t("Sign in")}</button>
         ) : (
           <Menu label={t("Manage")} items={[
             { label: t("Test connection"), hint: tested === undefined ? "CLI" : tested === null ? t("Failed") : t("{0} ms · OK", tested), onSelect: test },
@@ -62,7 +62,7 @@ function Skeleton() {
   );
 }
 
-export function Connections({ providers, user, rescan, signIn }: { providers: ProviderStatus[] | null; user: string; rescan: () => Promise<ProviderStatus[]>; signIn: () => void }) {
+export function Connections({ providers, user, rescan, signIn }: { providers: ProviderStatus[] | null; user: string; rescan: () => Promise<ProviderStatus[]>; signIn: (id: ProviderStatus["id"]) => void }) {
   const [tested, setTested] = useState<Record<string, number | null>>({});
   const found = providers?.filter((p) => p.binary) ?? [];
 

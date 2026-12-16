@@ -35,6 +35,42 @@ struct Envelope<'a> {
     event: &'a AgentEvent,
     #[serde(skip_serializing_if = "Option::is_none")]
     tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context: Option<ContextUsage>,
+}
+
+#[derive(Clone, Serialize, Default)]
+struct ContextUsage {
+    #[serde(skip)]
+    model: String,
+    input: u64,
+    cache: u64,
+    output: u64,
+    limit: Option<u64>,
+}
+
+impl ContextUsage {
+    // El resultado agrega varias llamadas. Solo el último mensaje refleja la ventana actual.
+    fn observe(&mut self, v: &Value) {
+        if !v["parent_tool_use_id"].is_null() { return; }
+        match v["type"].as_str() {
+            Some("assistant") => {
+                let message = &v["message"];
+                let usage = &message["usage"];
+                let Some(input) = usage["input_tokens"].as_u64() else { return };
+                self.model = message["model"].as_str().unwrap_or_default().into();
+                self.input = input;
+                self.cache = usage["cache_read_input_tokens"].as_u64().unwrap_or(0)
+                    .saturating_add(usage["cache_creation_input_tokens"].as_u64().unwrap_or(0));
+                self.output = usage["output_tokens"].as_u64().unwrap_or(0);
+                self.limit = None;
+            }
+            Some("result") => {
+                self.limit = v["modelUsage"][&self.model]["contextWindow"].as_u64().filter(|n| *n > 0);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Primer campo de texto útil del input de una herramienta, para mostrarlo en una línea.
@@ -140,7 +176,7 @@ fn response(value: &Value) -> Vec<AgentEvent> {
 
 #[cfg(test)]
 fn normalize_provider(provider: ProviderId, line: &str) -> Vec<AgentEvent> {
-    stream_events(provider, line, &mut None)
+    stream_events(provider, line, &mut None, &mut ContextUsage::default())
 }
 
 fn reported_tokens(provider: ProviderId, v: &Value) -> Option<u64> {
@@ -159,8 +195,9 @@ fn reported_tokens(provider: ProviderId, v: &Value) -> Option<u64> {
     }
 }
 
-fn stream_events(provider: ProviderId, line: &str, tokens: &mut Option<u64>) -> Vec<AgentEvent> {
+fn stream_events(provider: ProviderId, line: &str, tokens: &mut Option<u64>, context: &mut ContextUsage) -> Vec<AgentEvent> {
     let Ok(v) = serde_json::from_str::<Value>(line) else { return vec![] };
+    if provider == ProviderId::Claude { context.observe(&v); }
     if let Some(count) = reported_tokens(provider, &v) {
         // Claude reports one result per turn it ran, and a late message gets a turn of its own.
         *tokens = if matches!(provider, ProviderId::Opencode | ProviderId::Claude) { tokens.unwrap_or(0).checked_add(count) } else { Some(count) };
@@ -268,7 +305,7 @@ impl Drop for StartingTurn<'_> {
 }
 
 fn emit(app: &AppHandle, turn_id: &str, event: &AgentEvent) {
-    let _ = app.emit("agent-event", Envelope { turn_id, event, tokens: None });
+    let _ = app.emit("agent-event", Envelope { turn_id, event, tokens: None, context: None });
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
@@ -654,6 +691,7 @@ pub async fn start_turn(
         let mut result = None;
         let mut has_session = false;
         let mut tokens = None;
+        let mut context = ContextUsage::default();
         let mut batched = false;
         let mut stdin = stdin;
         let input = first_message.and_then(|text| {
@@ -669,7 +707,7 @@ pub async fn start_turn(
             result = Some(AgentEvent::Done { ok: completion.is_ok(), error: completion.err(), cost_usd: None, duration_ms: None });
         } else {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                for ev in stream_events(provider, &line, &mut tokens) {
+                for ev in stream_events(provider, &line, &mut tokens, &mut context) {
                     match ev {
                         AgentEvent::Done { ok, .. } => {
                             // A message still waiting gets its own turn, so this is not the end yet.
@@ -717,7 +755,8 @@ pub async fn start_turn(
                 AgentEvent::Done { ok: false, error: Some(message), cost_usd: None, duration_ms: elapsed }
             }
         };
-        let _ = app.emit("agent-event", Envelope { turn_id: &turn_id, event: &result, tokens });
+        let context = (context.input > 0 || context.cache > 0 || context.output > 0).then_some(context);
+        let _ = app.emit("agent-event", Envelope { turn_id: &turn_id, event: &result, tokens, context });
         if graph_after_turn && !board_task {
             let _ = crate::graph::schedule(&app, &project_path);
         }
@@ -1285,19 +1324,24 @@ mod tests {
     #[test]
     fn only_provider_usage_counts_and_cache_is_included_once() {
         let mut tokens = None;
-        stream_events(ProviderId::Codex, r#"{"type":"item.completed","usage":{"input_tokens":9,"output_tokens":9}}"#, &mut tokens);
+        let mut context = ContextUsage::default();
+        stream_events(ProviderId::Codex, r#"{"type":"item.completed","usage":{"input_tokens":9,"output_tokens":9}}"#, &mut tokens, &mut context);
         assert_eq!(tokens, None);
-        stream_events(ProviderId::Codex, r#"{"type":"turn.completed","usage":{"input_tokens":7,"cached_input_tokens":4,"output_tokens":2}}"#, &mut tokens);
+        stream_events(ProviderId::Codex, r#"{"type":"turn.completed","usage":{"input_tokens":7,"cached_input_tokens":4,"output_tokens":2}}"#, &mut tokens, &mut context);
         assert_eq!(tokens, Some(9));
         tokens = None;
+        stream_events(ProviderId::Claude, r#"{"type":"assistant","message":{"model":"main","usage":{"input_tokens":6,"cache_read_input_tokens":4,"output_tokens":3}}}"#, &mut tokens, &mut context);
+        stream_events(ProviderId::Claude, r#"{"type":"assistant","parent_tool_use_id":"tool","message":{"usage":{"input_tokens":99}}}"#, &mut tokens, &mut context);
+        stream_events(ProviderId::Claude, r#"{"type":"result","modelUsage":{"main":{"contextWindow":100}}}"#, &mut tokens, &mut context);
+        assert_eq!((context.input, context.cache, context.output, context.limit), (6, 4, 3, Some(100)));
         let result = r#"{"type":"result","usage":{"input_tokens":2,"cache_creation_input_tokens":1,"cache_read_input_tokens":4,"output_tokens":3}}"#;
-        stream_events(ProviderId::Claude, result, &mut tokens);
+        stream_events(ProviderId::Claude, result, &mut tokens, &mut context);
         assert_eq!(tokens, Some(10));
-        stream_events(ProviderId::Claude, result, &mut tokens);
+        stream_events(ProviderId::Claude, result, &mut tokens, &mut context);
         assert_eq!(tokens, Some(20), "a late message adds its own turn");
         tokens = None;
         for _ in 0..2 {
-            stream_events(ProviderId::Opencode, r#"{"type":"step_finish","part":{"tokens":{"total":4}}}"#, &mut tokens);
+            stream_events(ProviderId::Opencode, r#"{"type":"step_finish","part":{"tokens":{"total":4}}}"#, &mut tokens, &mut context);
         }
         assert_eq!(tokens, Some(8));
     }

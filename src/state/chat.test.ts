@@ -194,3 +194,12 @@ test("una skill se llama con /nombre al inicio o a media frase, no dentro de una
   expect(mentionedSkill("/review-plan", skills)).toBe("review-plan");
   expect(mentionedSkill("mira /home/review-plan y /review-plans", skills)).toBeUndefined();
 });
+
+test("el contexto de la última llamada se conserva aparte del consumo y se limpia al cambiar de agente", () => {
+  const chat = startTurn(emptyChat, { provider: "claude", prompt: "test" }, "1");
+  const context = { input: 5, cache: 7, output: 2, limit: 100 };
+  const done = applyEvent(chat, { kind: "done", ok: true, error: null, cost_usd: null, duration_ms: null, tokens: 42, context });
+  const restored = restoreChats({ chat: done }).chat;
+  expect(restored.usage).toEqual({ tokens: 42, context });
+  expect(startTurn(restored, { provider: "codex", prompt: "test" }, "2").usage).toBeUndefined();
+});

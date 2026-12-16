@@ -117,11 +117,6 @@ select.tray-chip { max-width: 130px; flex-shrink: 6; min-width: 72px; }
 .line-number { display: inline-block; width: 36px; padding-right: 12px; text-align: right; user-select: none; color: var(--text-muted); }
 .code-line [data-prompt]::before { content: "$ "; color: var(--text-muted); user-select: none; }
 .code-block[data-shell] .code-line:not(:has([data-prompt])) { color: var(--text-secondary); }
-.code-line[data-diff="add"] { color: var(--success); background: color-mix(in srgb, var(--success) 10%, transparent); }
-.code-line[data-diff="del"] { color: var(--error); background: color-mix(in srgb, var(--error) 10%, transparent); }
-.code-line:is([data-diff="file"], [data-diff="hunk"]) { color: var(--text-muted); }
-.code-block pre:has([data-diff]) { padding-inline: 0; }
-.code-block pre:has([data-diff]) .code-line { padding-inline: 16px; }
 
 /* Copiar: el icono cambia y el estado se anuncia en la burbuja (role=status). */
 .copy { position: relative; display: inline-flex; }
@@ -177,7 +172,7 @@ select.tray-chip { max-width: 130px; flex-shrink: 6; min-width: 72px; }
 .message-markdown li::marker { font: 12px var(--font-mono); color: var(--text-secondary); }
 .message-markdown blockquote { padding-left: 16px; border-left: 1px solid var(--border-strong); color: var(--text-secondary); }
 .message-markdown a { color: var(--on-accent-subtle); text-decoration: underline; text-underline-offset: 3px; }
-.message-markdown :not(pre) > code { padding: 1px 5px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-low); font: 12.5px var(--font-mono); }
+.message-markdown :not(pre, [data-slot="diff-line"]) > code { padding: 1px 5px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-low); font: 12.5px var(--font-mono); }
 .message-table { max-width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
 .message-table table { width: 100%; text-align: left; font-size: 13px; line-height: 20px; border-collapse: collapse; }
 .message-table :is(th, td) { padding: 8px 12px; font-variant-numeric: tabular-nums; }
@@ -243,3 +238,6 @@ select.tray-chip { max-width: 130px; flex-shrink: 6; min-width: 72px; }
 .pending-steer { display: flex; flex-direction: column; gap: 4px; }
 .pending-steer .message-bubble { background: var(--surface-low); border: 1px dashed var(--border-strong); }
 .pending-steer > small { font-size: 12px; color: var(--text-muted); }
+
+.context-meter { margin-inline-start: auto; width: min(384px, 60%); }
+[data-slot="diff-viewer"] { margin-block: 12px; }
