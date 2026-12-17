@@ -18,6 +18,8 @@ export type Prefs = {
   /** "provider" ids; el modelo y el esfuerzo salen de `models`. */
   defaultChat: string;
   models: Record<string, ModelPref>;
+  /** Lo último que se dejó en el compositor: agente, modo automático y modelo de cada agente. Vale para todos los chats. */
+  composer?: { provider?: string; auto?: boolean; models?: Record<string, string> };
   favoriteModels?: string[];
   modelEfforts?: Record<string, Effort>;
   editorFont: string; fontSize: number; shell: string; scrollback: number;

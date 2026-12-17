@@ -36,9 +36,6 @@ export function Composer({ project, recent, user, providers, agent, access, setA
   const [pastedText, setPastedText] = useState<Record<string, string>>({});
   const pasteNumber = useRef(0);
   const [askTrust, setAskTrust] = useState(false);
-  const [selected, setSelected] = useState<ProviderId>();
-  const [automatic, setAutomatic] = useState<boolean>();
-  const [models, setModels] = useState<Partial<Record<ProviderId, string>>>({});
   const [planPath, setPlanPath] = useState("");
   const [cursor, setCursor] = useState(0);
   const [dismissed, setDismissed] = useState(false);
@@ -55,11 +52,13 @@ export function Composer({ project, recent, user, providers, agent, access, setA
   const last = agent.chat.lastTurn;
   const prefs = usePrefs();
   const readyId = (id: string) => !!providers?.some((p) => p.id === id && isReady(p));
-  const provider = selected ?? last?.provider ?? chatProviders.find((id) => id === prefs.defaultChat && readyId(id)) ?? chatProviders.find((id) => readyId(id)) ?? "claude";
+  const chosen = prefs.composer ?? {};
+  const chosenProvider = chatProviders.find((id) => id === chosen.provider && readyId(id));
+  const provider = chosenProvider ?? last?.provider ?? chatProviders.find((id) => id === prefs.defaultChat && readyId(id)) ?? chatProviders.find((id) => readyId(id)) ?? "claude";
   const info = providers?.find((p) => p.id === provider);
   const ready = !!info && isReady(info);
-  const auto = automatic ?? (last?.provider === provider && last.modelBeforeAuto !== undefined);
-  const model = models[provider] ?? (last?.provider === provider ? last.modelBeforeAuto ?? last.model : undefined) ?? prefs.models[provider]?.model ?? "";
+  const auto = chosen.auto ?? (last?.provider === provider && last.modelBeforeAuto !== undefined);
+  const model = chosen.models?.[provider] ?? (last?.provider === provider ? last.modelBeforeAuto ?? last.model : undefined) ?? prefs.models[provider]?.model ?? "";
   const catalog = useModelCatalog();
   const effort = modelEffort(prefs, provider, model, catalog);
   const claude = provider === "claude";
@@ -244,8 +243,8 @@ export function Composer({ project, recent, user, providers, agent, access, setA
           onStop={streaming ? agent.stop : undefined} publishing={publishing}
           onDictate={(value) => { setText((draft) => draft ? `${draft} ${value}` : value); area.current?.focus(); }}
           mode={{ provider, access: access[provider], trusted, busy: streaming, review: () => setAskTrust(true), change: (value) => setAccess(provider, value) }}
-          model={{ provider, model, catalog, auto, setAuto: setAutomatic, prefs, updatePrefs, ready: readyId, disabled: streaming,
-            pick: (p, m) => { setSelected(p); setAutomatic(false); setModels((c) => ({ ...c, [p]: m })); } }}
+          model={{ provider, model, catalog, auto, setAuto: (value: boolean) => updatePrefs({ composer: { ...chosen, auto: value } }), prefs, updatePrefs, ready: readyId, disabled: streaming,
+            pick: (p, m) => updatePrefs({ composer: { provider: p, auto: false, models: { ...chosen.models, [p]: m } } }) }}
           input={{
             id: "composer", ref: area, value: text, "aria-autocomplete": "list",
             ...(streaming && { placeholder: provider === "claude" ? t("Send a message to guide the agent…") : t("Queue another message…") }),
