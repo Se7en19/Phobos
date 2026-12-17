@@ -291,7 +291,7 @@ export function Composer({ project, recent, user, providers, agent, access, setA
               )}
             </Popover>
           </div>
-          {!handoff && agent.chat.usage && <AIContextMeter usage={agent.chat.usage} model={last?.model || providerNames[provider]} cacheMs={cache ? cache.left : undefined} />}
+          {!handoff && agent.chat.usage && <AIContextMeter usage={agent.chat.usage} model={agent.chat.usage.context?.model || last?.model || providerNames[provider]} cacheMs={cache ? cache.left : undefined} />}
         </div>
         {status && <span className="tray-status tabular-nums" aria-live="polite">{status}</span>}
       </div>

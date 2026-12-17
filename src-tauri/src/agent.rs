@@ -43,7 +43,7 @@ struct Envelope<'a> {
 
 #[derive(Clone, Serialize, Default)]
 struct ContextUsage {
-    #[serde(skip)]
+    /// El modelo que respondió de verdad, tal como lo informa el CLI.
     model: String,
     input: u64,
     cache: u64,

@@ -243,11 +243,9 @@ select.tray-chip { max-width: 130px; flex-shrink: 6; min-width: 72px; }
 
 /* Pie del turno: discreto. Quién respondió y cuánto tardó en una línea tenue; copiar aparece al apuntar al turno. */
 .turn-foot { display: flex; align-items: center; gap: 8px; min-height: 24px; margin-top: -4px; font-size: 11px; line-height: 16px; color: var(--text-muted); }
-.turn-meta { display: flex; align-items: center; min-width: 0; margin-inline-end: auto; opacity: 0.8; }
-.turn-meta > * + *::before { content: "·"; margin-inline: 6px; color: var(--border-strong); }
-.turn-meta > .dot-6 { margin-inline-end: 6px; flex: none; }
-.turn-meta > .dot-6 + span::before { content: none; }
-.turn-meta > .font-mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; }
+.turn-meta { display: flex; align-items: center; gap: 8px; min-width: 0; margin-inline-end: auto; }
+.turn-meta > .dot-6 { flex: none; margin-inline-end: -2px; }
+.turn-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-low); color: var(--text-secondary); font: 10.5px/14px var(--font-mono); }
 .turn-foot .copy-flight:not([data-copied]) { opacity: 0; }
 .turn:is(:hover, :focus-within) .copy-flight, .turn-foot .copy-flight:focus-visible { opacity: 1; }
 @media (hover: none) { .turn-foot .copy-flight { opacity: 1 !important; } }

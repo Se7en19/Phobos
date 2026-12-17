@@ -112,7 +112,7 @@ function Assistant({ m, access, onRetry }: { access: AgentAccess; m: Extract<Msg
       {!streaming && !m.split && (
         <footer className="turn-foot">
           <span className="turn-meta">
-            {m.local === "git" ? "Phobos Git" : <><span className="dot-6" style={{ background: providerColor(m.provider) }} /><span>{providerNames[m.provider]}</span>{m.model && <span className="font-mono">{m.model}</span>}</>}
+            {m.local === "git" ? "Phobos Git" : <><span className="dot-6" style={{ background: providerColor(m.provider) }} /><span>{providerNames[m.provider]}</span>{m.model && <span className="turn-model" title={m.model}>{m.model}</span>}</>}
             {m.durationMs !== undefined && <span className="tabular-nums">{fmtSecs(m.durationMs)}</span>}
           </span>
           {m.ts !== undefined && <time className="tabular-nums" dateTime={new Date(m.ts).toISOString()}>{new Date(m.ts).toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit", hour12: timeFormat === "system" ? undefined : timeFormat === "12h" })}</time>}

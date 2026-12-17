@@ -2,7 +2,7 @@ import { t } from "@/state/i18n";
 // Estado de un chat y reducer de los eventos que emite el núcleo Rust (agent.rs).
 import { providerNames, type AgentAccess, type ProviderId } from "../ipc";
 
-export type TurnUsage = { tokens?: number; context?: { input: number; cache: number; output: number; limit: number | null } };
+export type TurnUsage = { tokens?: number; context?: { model?: string; input: number; cache: number; output: number; limit: number | null } };
 
 export type AgentEvent =
   | { kind: "session"; session_id: string }
@@ -20,7 +20,7 @@ export type Tool = { name: string; summary: string; thought?: boolean; id?: stri
 export type Msg =
   /** text guarda los marcadores [ #n +k]; pasted, su contenido. files e images son rutas. */
   | { role: "user"; text: string; images?: string[]; files?: string[]; pasted?: Record<string, string> }
-  | { role: "assistant"; provider: ProviderId; /** El modelo pedido en el turno; sin él (automático) no se muestra. */ model?: string; text: string; tools: Tool[]; status: "streaming" | "done" | "error"; local?: "git"; error?: string; costUsd?: number; durationMs?: number; ts?: number; /** Cortada porque el agente leyó otro mensaje: el turno sigue debajo. */ split?: boolean };
+  | { role: "assistant"; provider: ProviderId; /** El modelo que respondió: el que informa el CLI al terminar y, si no lo informa, el pedido. */ model?: string; text: string; tools: Tool[]; status: "streaming" | "done" | "error"; local?: "git"; error?: string; costUsd?: number; durationMs?: number; ts?: number; /** Cortada porque el agente leyó otro mensaje: el turno sigue debajo. */ split?: boolean };
 
 /** shown: lo que el chat muestra del turno (texto con marcadores y archivos), no lo que recibe el CLI. */
 export type Shown = { text: string; files: string[]; pasted: Record<string, string> };
@@ -156,6 +156,8 @@ export function applyEvent(s: ChatState, ev: AgentEvent): ChatState {
   else
     next = {
       ...last,
+      // El modelo que informa el CLI manda sobre el que se pidió: el modo automático no pide ninguno.
+      model: ev.context?.model || last.model,
       status: ev.ok ? "done" : "error",
       error: ev.error ?? undefined,
       costUsd: ev.cost_usd ?? undefined,
