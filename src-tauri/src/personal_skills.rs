@@ -52,7 +52,26 @@ fn copy_tree(
 /// catálogo una sola vez: `.seeded` recuerda cuáles, así que borrar o apagar una no se deshace al actualizar.
 pub fn seed_bundled(app: &AppHandle) -> Result<(), String> {
     let bundle = app.path().resource_dir().map_err(|e| e.to_string())?.join("skills");
-    seed_into(&directory(app)?, &bundle)
+    let root = directory(app)?;
+    seed_into(&root, &bundle)?;
+    keep_core(&root, &bundle)
+}
+
+/// Skills Phobos treats as part of the product. Unlike the starter skills they come back if removed or turned
+/// off, and a newer bundled copy replaces yours. ponytail: edits to a core skill are overwritten on launch.
+const CORE: &[&str] = &["goldfish"];
+
+fn keep_core(root: &Path, bundle: &Path) -> Result<(), String> {
+    for name in CORE {
+        let source = bundle.join(name).join("SKILL.md");
+        let Ok(new) = std::fs::read(&source) else { continue };
+        if std::fs::read(root.join(name).join("SKILL.md")).ok().as_deref() != Some(&new) {
+            let _ = std::fs::remove_dir_all(root.join(name));
+            import_into(root, &source)?;
+        }
+        let _ = std::fs::remove_file(root.join(".disabled").join(name));
+    }
+    Ok(())
 }
 
 fn seed_into(root: &Path, bundle: &Path) -> Result<(), String> {
@@ -136,6 +155,43 @@ mod tests {
     }
 
     #[test]
+    fn core_skills_return_when_removed_or_turned_off() {
+        let base = std::env::temp_dir().join(format!("phobos-core-{}", std::process::id()));
+        let (bundle, root) = (base.join("bundle"), base.join("catalog"));
+        std::fs::create_dir_all(bundle.join("goldfish")).unwrap();
+        std::fs::write(bundle.join("goldfish/SKILL.md"), "v2").unwrap();
+        keep_core(&root, &bundle).unwrap();
+        std::fs::create_dir_all(root.join(".disabled")).unwrap();
+        std::fs::write(root.join(".disabled/goldfish"), "").unwrap();
+        std::fs::write(root.join("goldfish/SKILL.md"), "mine").unwrap();
+        keep_core(&root, &bundle).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("goldfish/SKILL.md")).unwrap(), "v2");
+        assert!(enabled(&root, "goldfish").unwrap());
+        std::fs::remove_dir_all(root.join("goldfish")).unwrap();
+        keep_core(&root, &bundle).unwrap();
+        assert!(root.join("goldfish/SKILL.md").exists());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn indexes_enabled_skills_by_their_first_sentence() {
+        let root = std::env::temp_dir().join(format!("phobos-index-{}", std::process::id()));
+        let skill = |name: &str, text: &str| { std::fs::create_dir_all(root.join(name)).unwrap(); std::fs::write(root.join(name).join("SKILL.md"), text).unwrap(); };
+        skill("lazy", "---\nname: lazy\ndescription: >\n  Write less code. Use on any coding task.\n---\nBody");
+        skill("manual", "---\nname: manual\ndescription: Hand only.\ndisable-model-invocation: true\n---\n");
+        skill("off", "---\ndescription: \"Turned off.\"\n---\n");
+        skill("bare", "No frontmatter");
+        std::fs::create_dir_all(root.join(".disabled")).unwrap();
+        std::fs::write(root.join(".disabled/off"), "").unwrap();
+        let index = index_in(&root).unwrap();
+        assert!(index.contains("- lazy: Write less code. Use on any coding task. ("), "{index}");
+        assert_eq!(summary(&format!("---\ndescription: {}\n---", "word ".repeat(60))).unwrap(), format!("{}…", "word ".repeat(40).trim()));
+        assert!(!index.contains("manual") && !index.contains("off") && !index.contains("bare"));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(index_in(&root).is_none());
+    }
+
+    #[test]
     fn imports_supporting_files_and_rejects_collisions_and_links() {
         let base =
             std::env::temp_dir().join(format!("phobos-personal-skill-{}", std::process::id()));
@@ -215,6 +271,48 @@ pub fn apply(app: &AppHandle, prompt: String, name: &str, query: &str) -> Result
     let text = crate::context::select(&text, query);
     let path = root.join(name);
     Ok(format!("Use the selected personal skill {name} from {}. Resolve its supporting files relative to this path:\n{text}\n\nUser request:\n{prompt}", path.display()))
+}
+
+/// The skills dir, for permission rules that let the agent read a skill it picks from the index.
+pub fn catalog(app: &AppHandle) -> Option<PathBuf> { directory(app).ok() }
+
+/// A one-line-per-skill index so the model picks a skill itself and reads only that SKILL.md.
+/// ponytail: ~50 tokens a skill, sent once per chat; rank by the prompt if catalogs grow past ~40.
+pub fn index(app: &AppHandle) -> Option<String> { index_in(&directory(app).ok()?) }
+
+const INDEX_LIMIT: usize = 4 * 1024;
+
+fn index_in(root: &Path) -> Option<String> {
+    let mut names: Vec<_> = std::fs::read_dir(root).ok()?.flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| crate::editor::skill_path(n).is_ok() && enabled(root, n).unwrap_or(false))
+        .collect();
+    names.sort();
+    let mut out = String::new();
+    for name in names {
+        let Ok(text) = std::fs::read_to_string(root.join(&name).join("SKILL.md")) else { continue };
+        // Skills the user wants to start by hand (/name) stay out of the index.
+        let Some(about) = summary(&text) else { continue };
+        let line = format!("- {name}: {about} ({})\n", root.join(&name).join("SKILL.md").display());
+        if out.len() + line.len() > INDEX_LIMIT { break; }
+        out.push_str(&line);
+    }
+    (!out.is_empty()).then(|| format!("Skills you may use. When one clearly fits the request, read its SKILL.md first and follow it; otherwise ignore this list. Do not read a skill just to check it.\n{out}"))
+}
+
+/// The frontmatter description, cut to 200 chars at a word. None if the skill opts out of model invocation.
+fn summary(text: &str) -> Option<String> {
+    let front = text.strip_prefix("---")?.split("\n---").next()?;
+    if front.lines().any(|l| l.trim() == "disable-model-invocation: true") { return None; }
+    let mut lines = front.lines().skip_while(|l| !l.starts_with("description:"));
+    let first = lines.next()?.trim_start_matches("description:").trim();
+    let mut desc = if matches!(first, ">" | ">-" | "|" | "|-") { String::new() } else { first.trim_matches(['"', '\'']).to_owned() };
+    for l in lines.take_while(|l| l.starts_with(' ') || l.starts_with('\t')) { desc.push(' '); desc.push_str(l.trim()); }
+    // ponytail: a plain cut keeps the "use when" part most descriptions put early; 200 chars ≈ 45 tokens.
+    let desc = desc.trim();
+    if desc.chars().count() <= 200 { return (!desc.is_empty()).then(|| desc.to_owned()); }
+    let cut: String = desc.chars().take(200).collect();
+    Some(format!("{}…", cut.rsplit_once(' ').map_or(cut.as_str(), |(head, _)| head)))
 }
 
 fn instructions(root: &Path, path: &Path) -> Result<String, String> {

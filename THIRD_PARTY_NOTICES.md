@@ -66,8 +66,9 @@ https://chatcn.dev/docs/license
 
 ## Bundled skills
 
-Phobos ships three skills that reduce token use, in `src-tauri/resources/skills/`. Each folder keeps its upstream license and notice files.
+Phobos ships three skills that reduce token use and one review skill, in `src-tauri/resources/skills/`. Each folder keeps its upstream license and notice files.
 
 - **Ponytail** — MIT, Copyright (c) 2026 DietrichGebert.
 - **Caveman** — Apache-2.0, Copyright 2026 Julius Brussee (https://github.com/JuliusBrussee/caveman). Its `LICENSE-MIT` and `NOTICE` travel with it.
 - **Graphify** — Apache-2.0 (https://github.com/Graphify-Labs/graphify). Its `LICENSE-MIT` and `NOTICE` travel with it.
+- **Goldfish** — Apache-2.0, adapted from the Elephant-Goldfish Model by Google (https://github.com/google/elephant-goldfish-model). Its `LICENSE` and `NOTICE` travel with it. Not an official Google product.

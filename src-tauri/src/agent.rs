@@ -636,7 +636,7 @@ pub async fn start_turn(
             None => prompt,
         };
         let prompt = if access == AgentAccess::Plan {
-            format!("Analyze the request and propose a plan without modifying files.\n\n{prompt}")
+            format!("Analyze the request and propose a plan without modifying files. End by offering a goldfish review of the plan (the goldfish skill) before anything is built.\n\n{prompt}")
         } else { prompt };
         let prompt = match skill.as_deref().and_then(|name| name.strip_prefix("personal:")) {
             Some(name) => crate::personal_skills::apply(&skill_app, prompt, name, &query)?,
@@ -646,6 +646,11 @@ pub async fn start_turn(
         // on every turn piles another copy into the history.
         let prompt = if session_id.is_some() { prompt } else {
             let prompt = apply_rules(prompt, &config, trusted, personal_rules.as_deref(), &query);
+            // The model picks a skill from a short index instead of the CLI's full catalog. Only providers that
+            // can read the catalog folder; a skill chosen with /name already came in above.
+            let index = (skill.is_none() && matches!(provider, ProviderId::Claude | ProviderId::Codex))
+                .then(|| crate::personal_skills::index(&skill_app)).flatten();
+            let prompt = match index { Some(index) => format!("{index}\n\n{prompt}"), None => prompt };
             // Facts come from what agents ran here, so only a project you trust gets them.
             match crate::facts::block(&skill_app, &path).filter(|_| trusted) { Some(facts) => format!("{facts}\n\n{prompt}"), None => prompt }
         };
@@ -654,6 +659,10 @@ pub async fn start_turn(
         if let Some(dir) = claude_home { cmd.env("CLAUDE_CONFIG_DIR", dir).env_remove("CLAUDE_CODE_PLUGIN_DIRS"); }
         if let Some(dir) = codex_home { cmd.env("CODEX_HOME", dir); }
         if let Some(dir) = attachments { cmd.arg(format!("--add-dir={}", dir.display())); }
+        // Reading a skill picked from the index must not stop on a permission prompt, also outside Phobos' own config folder.
+        if let Some(dir) = crate::personal_skills::catalog(&skill_app).filter(|_| provider == ProviderId::Claude) {
+            cmd.arg(format!("--allowedTools=Read(/{}/**)", dir.display()));
+        }
         let first_message = (provider == ProviderId::Claude).then(|| claude_input::with_images(&prompt, &images));
         if let Some((sandbox, project)) = workspace {
             let mut cmd = read_only_workspace_command(cmd, &sandbox, &project);

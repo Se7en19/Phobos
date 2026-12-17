@@ -1,0 +1,5 @@
+Goldfish
+Adapted by Phobos from the Elephant-Goldfish Model (EGM),
+https://github.com/google/elephant-goldfish-model, Apache-2.0.
+Not an official Google product. This skill condenses EGM's reviewer roles
+(comprehension, zoom-out, codebase details) into one command.
