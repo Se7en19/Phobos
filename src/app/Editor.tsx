@@ -1,7 +1,7 @@
 import { t } from "@/state/i18n";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { listFiles, readDocument, saveDocument, type FileEntry } from "../ipc";
-import { markSaved, type Workspace } from "../state/editor";
+import { agentTouched, markSaved, type Workspace } from "../state/editor";
 import { canSteer, publishingGit, type ChatState } from "../state/chat";
 import { gitPublishRequest } from "../state/git";
 import { providerColor, providerNames, type ProviderId } from "../ipc";
@@ -11,14 +11,28 @@ import { Mark } from "../ui/Mark";
 import { toast } from "../ui/toast";
 import { Icon } from "../ui/Icon";
 import { ResizablePanel } from "../ui/ResizablePanel";
-import { CodeEditor } from "./CodeEditor";
+import { CodeEditor, type Cursor, type Selection } from "./CodeEditor";
 import { FollowUps } from "./FollowUps";
 import "../styles/editor.css";
 
 const Terminal = lazy(() => import("./Terminal"));
+const MOD = /Mac/.test(navigator.platform) ? "⌘" : "Ctrl+";
 const basename = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
-type TreeProps = { project: string; active: string | null; refresh: number; open: (path: string) => void };
+// Two-letter file badge instead of a generic icon: the hue says the kind of file at a glance.
+const KINDS: Record<string, string> = {
+  ts: "code", tsx: "code", js: "code", jsx: "code", mjs: "code", rs: "native", go: "native", py: "native", c: "native", cpp: "native", java: "native",
+  css: "style", html: "style", scss: "style", svg: "style", json: "data", yaml: "data", yml: "data", toml: "data", lock: "data",
+  md: "doc", txt: "doc", sh: "shell", fish: "shell", zsh: "shell",
+};
+function FileBadge({ name }: { name: string }) {
+  const ext = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1).toLowerCase() : "";
+  return <i className="file-badge" data-kind={KINDS[ext] ?? "other"} aria-hidden="true">{(ext || "·").slice(0, 4)}</i>;
+}
+// A moon in orbit marks what the agent changed in this chat.
+const Moon = ({ label }: { label: string }) => <i className="agent-moon" role="img" aria-label={label} title={label} />;
+
+type TreeProps = { project: string; active: string | null; refresh: number; open: (path: string) => void; touched: Set<string> };
 
 function Folder({ entry, path, level, ...tree }: TreeProps & { entry: FileEntry; path: string; level: number }) {
   const [open, setOpen] = useState(false);
@@ -26,6 +40,7 @@ function Folder({ entry, path, level, ...tree }: TreeProps & { entry: FileEntry;
     <li>
       <button type="button" className="editor-tree-row" style={{ paddingInlineStart: 8 + level * 12 }} aria-expanded={open} onClick={() => setOpen(!open)}>
         <Icon name={open ? "chevron-down" : "chevron-right"} size={14} /><span>{entry.name}</span>
+        {!open && [...tree.touched].some((file) => file.startsWith(`${path}/`)) && <Moon label={t("Changed by the agent")} />}
       </button>
       {open && <Directory {...tree} directory={path} level={level + 1} />}
     </li>
@@ -52,7 +67,8 @@ function Directory({ directory, level, ...tree }: TreeProps & { directory: strin
         return entry.directory ? <Folder key={path} entry={entry} path={path} level={level} {...tree} /> : (
           <li key={path}>
             <button type="button" className="editor-tree-row" style={{ paddingInlineStart: 8 + level * 12 }} aria-current={tree.active === path || undefined} onClick={() => tree.open(path)}>
-              <Icon name="file-code" size={14} /><span>{entry.name}</span>
+              <FileBadge name={entry.name} /><span>{entry.name}</span>
+              {tree.touched.has(path) && <Moon label={t("Changed by the agent")} />}
             </button>
           </li>
         );
@@ -61,16 +77,25 @@ function Directory({ directory, level, ...tree }: TreeProps & { directory: strin
   );
 }
 
+type Quote = { file: string; text: string; from: number; to: number };
 export type Panels = { explorer: boolean; terminal: boolean; agent: boolean };
 
-function FileChat({ chat, file, provider, ask, stop, close, removeFollowUp, resumeFollowUps }: { chat: ChatState; file: string | null; provider: ProviderId; ask: (prompt: string) => void; stop: () => void; close: () => void; removeFollowUp: (id: string) => void; resumeFollowUps: () => void }) {
+function FileChat({ chat, file, quote, clearQuote, provider, ask, stop, close, removeFollowUp, resumeFollowUps }: { chat: ChatState; file: string | null; quote: Quote | null; clearQuote: () => void; provider: ProviderId; ask: (prompt: string) => void; stop: () => void; close: () => void; removeFollowUp: (id: string) => void; resumeFollowUps: () => void }) {
   const [draft, setDraft] = useState("");
   const busy = !!chat.turnId;
   const text = draft.trim();
   const git = gitPublishRequest(text);
   const local = text === "/usage" || !!git;
   const canSend = !!text && !(busy && git);
-  const send = () => { if (canSend) { ask(file && !local ? `About ${file}:\n${text}` : text); setDraft(""); } };
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (quote) field.current?.focus(); }, [quote]);
+  const send = () => {
+    if (!canSend) return;
+    const header = quote && !local ? `About ${quote.file} (${quote.from === quote.to ? `line ${quote.from}` : `lines ${quote.from}-${quote.to}`}):\n\`\`\`\n${quote.text}\n\`\`\`\n` : file && !local ? `About ${file}:\n` : "";
+    ask(header + text);
+    setDraft("");
+    clearQuote();
+  };
   return (
     <ResizablePanel label={t("File agent assistant")} className="agent-panel" edge="left" min={250} max={520}>
       <div className="panel-head">
@@ -82,7 +107,7 @@ function FileChat({ chat, file, provider, ask, stop, close, removeFollowUp, resu
         <button type="button" aria-label={t("Collapse agent panel")} className="btn btn-ghost btn-icon" style={{ width: 26, height: 26 }} onClick={close}><Icon name="x" size={14} /></button>
       </div>
       <div className="scroll-area" style={{ padding: 12, display: "flex", flexDirection: "column", gap: 12 }}>
-        {file && (
+        {file && !quote && (
           <div style={{ padding: "6px 10px", borderRadius: "var(--radius-control)", background: "var(--surface-low)", border: "1px solid var(--border)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
             <span className="font-mono" style={{ fontSize: 12, color: "var(--text-secondary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{file}</span>
             <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{t("Attached")}</span>
@@ -98,8 +123,15 @@ function FileChat({ chat, file, provider, ask, stop, close, removeFollowUp, resu
       </div>
       <form style={{ padding: 12, borderTop: "1px solid var(--border)" }} onSubmit={(e) => { e.preventDefault(); send(); }}>
         <FollowUps chat={chat} remove={removeFollowUp} resume={resumeFollowUps} />
+        {quote && (
+          <div className="quote-chip">
+            <Moon label="" />
+            <span className="font-mono">{basename(quote.file)}:{quote.from === quote.to ? quote.from : `${quote.from}-${quote.to}`}</span>
+            <button type="button" aria-label={t("Remove selection")} onClick={clearQuote}><Icon name="x" size={12} /></button>
+          </div>
+        )}
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 6px 6px 14px", borderRadius: "var(--radius-card)", background: "var(--surface-low)", border: "1px solid var(--border)" }}>
-          <input aria-label={t("Ask about this file")} value={draft} onChange={(e) => {
+          <input ref={field} aria-label={t("Ask about this file")} value={draft} onChange={(e) => {
               const value = e.target.value;
               if (value.startsWith("/usage") && !draft.startsWith("/usage")) { ask("/usage"); setDraft(value.slice(6).trimStart()); }
               else setDraft(value);
@@ -177,6 +209,8 @@ export default function Editor({ project, workspace, update, openProject, recent
   const setTerminal = (open: boolean) => setPanels((p) => ({ ...p, terminal: open }));
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [position, setPosition] = useState<Cursor | null>(null);
+  const [quote, setQuote] = useState<Quote | null>(null);
   const request = useRef(0);
   const writing = useRef(false);
   const current = workspace.files.find((file) => file.path === workspace.active);
@@ -225,6 +259,12 @@ export default function Editor({ project, workspace, update, openProject, recent
   }
 
   const lastProvider = chat.lastTurn?.provider ?? "claude";
+  const touched = agentTouched(chat.messages, path);
+  const askAbout = (selection: Selection) => {
+    setPanels((p) => ({ ...p, agent: true }));
+    if (current && selection.text) setQuote({ file: current.path, text: selection.text.slice(0, 8000), from: selection.from, to: selection.to });
+  };
+  const crumbs = current ? current.path.split("/") : [];
   return (
     <div className="editor-workspace">
       <div className="ide-body">
@@ -243,18 +283,19 @@ export default function Editor({ project, workspace, update, openProject, recent
               </div>
             </div>
             <div className="editor-tree scroll-area" aria-label={t("Project files")}>
-              <Directory project={path} active={workspace.active} refresh={refresh} directory="" level={0} open={openDocument} />
+              <Directory project={path} active={workspace.active} refresh={refresh} directory="" level={0} open={openDocument} touched={touched} />
             </div>
           </ResizablePanel>
         )}
         <main className="editor-main">
           <div className="editor-tabs">
             <div role="tablist" aria-label={t("Open files")} className="editor-files">
-              {!current && <div className="editor-tab" aria-selected="true"><button type="button" role="tab" aria-selected="true"><Icon name="file-code" size={14} /><span>{t("Welcome")}</span></button></div>}
+              {!current && <div className="editor-tab" aria-selected="true"><button type="button" role="tab" aria-selected="true"><Mark size={14} /><span>{t("Welcome")}</span></button></div>}
               {workspace.files.map((file) => (
                 <div className="editor-tab" key={file.path} aria-selected={file.path === workspace.active}>
                   <button type="button" role="tab" aria-selected={file.path === workspace.active} title={file.path} onClick={() => openDocument(file.path)}>
-                    <Icon name="file-code" size={14} /><span>{basename(file.path)}</span>
+                    <FileBadge name={file.path} /><span>{basename(file.path)}</span>
+                    {touched.has(file.path) && <Moon label={t("Changed by the agent")} />}
                     {file.saved !== file.text && <span className="dot-6 editor-unsaved" aria-label={t("Unsaved changes")} />}
                   </button>
                   <button type="button" aria-label={t("Close {0}", basename(file.path))} disabled={saving} onClick={() => closeDocument(file.path)}><Icon name="x" size={12} /></button>
@@ -263,8 +304,23 @@ export default function Editor({ project, workspace, update, openProject, recent
             </div>
             {current && current.text !== current.saved && <button type="button" className="btn btn-ghost" style={{ height: 26, margin: "0 8px", fontSize: 12 }} disabled={saving} onClick={save}>{saving ? t("Saving…") : t("Save ⌘S")}</button>}
           </div>
+          {current && (
+            <div className="editor-rail">
+              <nav aria-label={t("File path")} className="editor-crumbs font-mono">
+                <span>{project.name}</span>
+                {crumbs.map((part, i) => <span key={i} aria-current={i === crumbs.length - 1 || undefined}><Icon name="chevron-right" size={12} />{part}</span>)}
+              </nav>
+              <div className="editor-rail-end">
+                {position && <span className="editor-pos font-mono">{t("Ln {0}, Col {1}", position.line, position.column)}{position.selected > 0 && ` · ${t("{0} selected", position.selected)}`}</span>}
+                {position && <span className="editor-lang font-mono">{position.language}</span>}
+                <button type="button" className="ask-phobos" onClick={() => setPanels((p) => ({ ...p, agent: true }))} title={t("Ask Phobos about selection")}>
+                  <Mark size={14} /><span>{t("Ask Phobos")}</span><kbd>{MOD}I</kbd>
+                </button>
+              </div>
+            </div>
+          )}
           {error && <div className="editor-error banner banner-error" role="alert">{error}</div>}
-          <CodeEditor workspace={workspace} project={path} save={save} change={(filePath, text) => update((s) => ({ ...s, files: s.files.map((file) => file.path === filePath ? { ...file, text } : file) }))} />
+          <CodeEditor workspace={workspace} project={path} save={save} cursor={setPosition} ask={askAbout} change={(filePath, text) => update((s) => ({ ...s, files: s.files.map((file) => file.path === filePath ? { ...file, text } : file) }))} />
           {!current && <Welcome project={project} recent={recent} user={user} openProject={openProject} openRecent={openRecent} goChat={goChat}
             openFile={() => void openDialog({ title: t("Open file"), defaultPath: path }).then((f) => {
               if (typeof f !== "string" || !f.startsWith(`${path}/`)) { if (typeof f === "string") setError(t("Pick a file inside the project.")); return; }
@@ -274,7 +330,7 @@ export default function Editor({ project, workspace, update, openProject, recent
             <Suspense fallback={<div role="status">{t("Loading terminal…")}</div>}><Terminal project={path} close={() => setTerminal(false)} /></Suspense>
           </ResizablePanel>}
         </main>
-        {panels.agent && <FileChat chat={chat} file={workspace.active} provider={lastProvider} ask={ask} stop={stop} removeFollowUp={removeFollowUp} resumeFollowUps={resumeFollowUps} close={() => setPanels((p) => ({ ...p, agent: false }))} />}
+        {panels.agent && <FileChat chat={chat} file={workspace.active} quote={quote} clearQuote={() => setQuote(null)} provider={lastProvider} ask={ask} stop={stop} removeFollowUp={removeFollowUp} resumeFollowUps={resumeFollowUps} close={() => setPanels((p) => ({ ...p, agent: false }))} />}
       </div>
     </div>
   );

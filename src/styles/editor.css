@@ -5,12 +5,15 @@
 .activity-btn.is-active { color: var(--text-primary); background: var(--surface-high); border-color: var(--border); box-shadow: inset 2px 0 0 var(--accent); }
 .explorer-panel { width: 240px; flex-shrink: 0; background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
 .editor-tabs { height: 36px; flex-shrink: 0; background: var(--surface); border-bottom: 1px solid var(--border); display: flex; align-items: center; }
-.editor-tab { height: 100%; display: inline-flex; align-items: center; background: var(--surface); color: var(--text-secondary); border-right: 1px solid var(--border); border-top: 2px solid transparent; flex: 0 0 auto; max-width: 240px; }
+.editor-tab { height: 100%; display: inline-flex; align-items: center; background: var(--surface); color: var(--text-secondary); border-right: 1px solid var(--border); flex: 0 0 auto; max-width: 240px; box-shadow: inset 0 -2px 0 transparent; transition: background-color 120ms ease-out, box-shadow 160ms cubic-bezier(0.23, 1, 0.32, 1); }
 .editor-tab:hover { background: var(--surface-low); color: var(--text-primary); }
-.editor-tab[aria-selected="true"] { background: var(--bg); color: var(--text-primary); border-top-color: var(--accent); }
+.editor-tab[aria-selected="true"] { background: var(--bg); color: var(--text-primary); box-shadow: inset 0 -2px 0 var(--accent); }
 .editor-tab button { height: 100%; display: inline-flex; align-items: center; gap: 8px; min-width: 0; padding: 0 6px 0 14px; border: 0; background: transparent; color: inherit; font: 12px var(--font-mono); cursor: pointer; }
 .editor-tab button + button { padding: 0 10px 0 4px; color: var(--text-muted); }
 .editor-tab button + button:hover { color: var(--text-primary); }
+.editor-tab button + button { opacity: 0; transition: opacity 120ms ease-out; }
+.editor-tab:hover button + button, .editor-tab[aria-selected="true"] button + button, .editor-tab button + button:focus-visible { opacity: 1; }
+.editor-tab:active { background: var(--surface-high); }
 .agent-panel { width: 340px; flex-shrink: 0; background: var(--surface); border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
 
 /* Propio de Phobos */
@@ -21,12 +24,12 @@
 .editor-main { display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column; background: var(--bg); }
 .editor-tree { flex: 1; min-height: 0; overflow: auto; padding: 8px; }
 .editor-tree-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
-.editor-tree-row { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary); text-align: start; font: 12px var(--font-mono); cursor: pointer; }
+.editor-tree-row { display: flex; align-items: center; gap: 6px; width: 100%; height: 26px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary); text-align: start; font: 12px var(--font-mono); cursor: pointer; }
 .editor-tree-row svg, .editor-tab svg { flex-shrink: 0; color: var(--text-muted); }
 .editor-tree-row span, .editor-tab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .editor-tree-row:hover { background: var(--surface-low); color: var(--text-primary); }
 .editor-tree-row[aria-expanded] { color: var(--text-primary); }
-.editor-tree-row[aria-current="true"] { background: var(--surface-high); color: var(--text-primary); }
+.editor-tree-row[aria-current="true"] { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--text-primary); box-shadow: inset 2px 0 0 var(--accent); }
 .editor-tree-message { margin: 8px; font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
 .editor-files { flex: 1; display: flex; min-width: 0; height: 100%; overflow-x: auto; }
 .editor-unsaved { flex: 0 0 6px; background: var(--accent); }
@@ -40,3 +43,44 @@
   .explorer-panel { width: 180px; }
   .agent-panel { position: absolute; inset-block: 0; inset-inline-end: 0; z-index: 5; box-shadow: var(--shadow-overlay, 0 8px 24px rgb(0 0 0 / 0.35)); }
 }
+
+/* Sello de Phobos en el editor: insignias por tipo, luna en órbita para lo que tocó el agente, riel de ruta y preguntar a Phobos. */
+.file-badge { flex: none; min-width: 22px; height: 14px; padding: 0 3px; border-radius: 4px; display: inline-grid; place-items: center; font: 600 9px/1 var(--font-mono); font-style: normal; letter-spacing: 0; color: var(--k, var(--text-muted)); background: color-mix(in srgb, var(--k, var(--text-muted)) 15%, transparent); }
+.file-badge[data-kind="code"] { --k: var(--provider-claude); }
+.file-badge[data-kind="native"] { --k: var(--accent); }
+.file-badge[data-kind="style"] { --k: var(--provider-command); }
+.file-badge[data-kind="data"] { --k: var(--warning); }
+.file-badge[data-kind="shell"] { --k: var(--provider-codex); }
+
+.agent-moon { flex: none; position: relative; inline-size: 10px; block-size: 10px; margin-inline-start: auto; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
+.agent-moon::after { content: ""; position: absolute; inline-size: 4px; block-size: 4px; border-radius: 50%; background: var(--accent); inset-block-start: -3px; inset-inline-start: 50%; margin-inline-start: -2px; }
+.editor-tab .agent-moon { margin-inline: 0 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion]) .agent-moon { animation: agent-moon 5s linear infinite; }
+}
+@keyframes agent-moon { to { transform: rotate(360deg); } }
+
+.editor-rail { height: 28px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 8px 0 14px; background: var(--bg); border-bottom: 1px solid var(--border); font-size: 11px; color: var(--text-muted); }
+.editor-crumbs { display: flex; align-items: center; min-width: 0; overflow: hidden; white-space: nowrap; }
+.editor-crumbs span { display: inline-flex; align-items: center; }
+.editor-crumbs span:first-child { color: var(--text-secondary); }
+.editor-crumbs span[aria-current] { color: var(--text-primary); }
+.editor-crumbs svg { margin-inline: 2px; opacity: 0.6; }
+.editor-rail-end { display: flex; align-items: center; gap: 12px; flex: none; }
+.editor-lang { padding: 1px 6px; border-radius: 9999px; background: var(--surface); border: 1px solid var(--border); }
+.ask-phobos { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 4px 0 8px; border-radius: 9999px; border: 1px solid var(--border-strong); background: var(--surface-low); color: var(--text-secondary); font: 500 11px var(--font-sans); cursor: pointer; transition: border-color 120ms ease-out, color 120ms ease-out, transform 120ms ease-out; }
+.ask-phobos kbd { padding: 1px 5px; border-radius: 9999px; background: var(--surface); font: 10px var(--font-mono); color: var(--text-muted); }
+.ask-phobos:active { transform: scale(0.97); }
+@media (hover: hover) { .ask-phobos:hover { border-color: var(--accent); color: var(--text-primary); } }
+.ask-phobos:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.quote-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; margin-bottom: 8px; padding: 3px 4px 3px 8px; border-radius: 9999px; background: color-mix(in srgb, var(--accent) 12%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); font-size: 11px; color: var(--text-primary); }
+.quote-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quote-chip button { display: grid; place-items: center; inline-size: 18px; block-size: 18px; border: 0; border-radius: 50%; background: transparent; color: var(--text-muted); cursor: pointer; }
+.quote-chip button:hover { color: var(--text-primary); background: var(--surface-high); }
+.quote-chip .agent-moon { margin: 0; }
+
+/* Monaco: los widgets heredan la forma de Phobos. */
+.monaco-editor .find-widget, .monaco-editor .suggest-widget, .monaco-editor .monaco-hover, .monaco-menu .monaco-action-bar { border-radius: var(--radius-control); }
+.monaco-editor .find-widget { box-shadow: var(--shadow-overlay, 0 8px 24px rgb(0 0 0 / 0.35)); }
+.monaco-menu, .monaco-editor .monaco-menu { font-family: var(--font-sans); border-radius: var(--radius-card); overflow: hidden; }

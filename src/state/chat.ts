@@ -178,7 +178,7 @@ export function applyEvent(s: ChatState, ev: AgentEvent): ChatState {
   };
 }
 
-const EDITS = /^(Edit|Write|MultiEdit|NotebookEdit)$/;
+export const EDITS = /^(Edit|Write|MultiEdit|NotebookEdit)$/;
 
 function excerpt(text: string, limit: number) {
   if (text.length <= limit) return text;
