@@ -1,6 +1,8 @@
 // Iconos de DESIGN_STICH/.../phobos_icon_sheet (Lucide, 24px, trazo 1.5). Generado.
 export const ICONS = {
   "plus": `<path d="M12 5v14M5 12h14"></path>`,
+  "minus": `<path d="M5 12h14"></path>`,
+  "maximize": `<path d="M8 3H5a2 2 0 0 0-2 2v3"></path><path d="M21 8V5a2 2 0 0 0-2-2h-3"></path><path d="M3 16v3a2 2 0 0 0 2 2h3"></path><path d="M16 21h3a2 2 0 0 0 2-2v-3"></path>`,
   "search": `<circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path>`,
   "panel-left": `<rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M9 3v18"></path>`,
   "folder": `<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path>`,

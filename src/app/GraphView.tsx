@@ -1,13 +1,17 @@
 import { t } from "@/state/i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { graphView, providerColor, providerNames, refreshGraph, type GraphLayout, type ProviderId } from "../ipc";
+import { graphStatus, graphView, providerColor, providerNames, refreshGraph, type GraphLayout, type ProviderId } from "../ipc";
 import type { ChatState, Search } from "../state/chat";
 import { Icon } from "../ui/Icon";
 import "../styles/graph.css";
 
 type Seen = Search & { provider: ProviderId; ts?: number };
 type View = { scale: number; x: number; y: number };
+const MIN_ZOOM = 0.3, MAX_ZOOM = 20, ZOOM_STEP = 1.25, PAN_STEP = 48;
+const clampZoom = (z: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
+// Salida fuerte (quart): el movimiento arranca rápido y asienta suave.
+const easeOut = (p: number) => 1 - (1 - p) ** 4;
 
 /** El grafo de código del proyecto y, encima, lo que consultaron los agentes: graphify en acento, grep y similares en aviso. */
 export function GraphView({ project, chats }: { project: string; chats: [string, ChatState][] }) {
@@ -18,9 +22,16 @@ export function GraphView({ project, chats }: { project: string; chats: [string,
   const [graph, setGraph] = useState<GraphLayout | null | undefined>();
   const [error, setError] = useState("");
   const [building, setBuilding] = useState(false);
+  const [done, setDone] = useState(false);
+  const wasBuilding = useRef(false);
+  const doneTimer = useRef(0);
+  const [zoomDraft, setZoomDraft] = useState<string | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [hover, setHover] = useState<{ x: number; y: number; label: string; file: string } | null>(null);
   const [view, setView] = useState<View>({ scale: 1, x: 0, y: 0 });
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const tween = useRef(0);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
 
@@ -29,9 +40,24 @@ export function GraphView({ project, chats }: { project: string; chats: [string,
     const load = () => graphView(project, queries ? queries.split("\n") : []).then(
       (g) => { if (active) { setGraph(g); setError(""); } }, (e) => { if (active) setError(String(e)); });
     void load();
-    const off = listen("graph-updated", () => { setBuilding(false); void load(); });
+    // graph-updated llega al empezar y al terminar la tarea: el estado real lo dice graphStatus.
+    const sync = () => graphStatus(project).then((st) => {
+      if (!active) return;
+      const finished = wasBuilding.current && !st.running;
+      wasBuilding.current = st.running;
+      setBuilding(st.running);
+      if (!st.running && st.error) setError(st.error);
+      if (finished) {
+        setDone(true);
+        window.clearTimeout(doneTimer.current);
+        doneTimer.current = window.setTimeout(() => setDone(false), 1600);
+      }
+    }, () => {});
+    void sync();
+    const off = listen("graph-updated", () => { void sync(); void load(); });
     return () => { active = false; void off.then((stop) => stop()); };
   }, [project, queries]);
+  useEffect(() => () => { window.clearTimeout(doneTimer.current); cancelAnimationFrame(tween.current); }, []);
 
   useEffect(() => {
     const node = canvas.current?.parentElement;
@@ -95,6 +121,31 @@ export function GraphView({ project, chats }: { project: string; chats: [string,
     }
   });
 
+  // Lleva la vista a `to`; con animación respeta prefers-reduced-motion y se corta si el usuario toma el control.
+  const moveTo = (to: View, animate = true) => {
+    cancelAnimationFrame(tween.current);
+    const from = viewRef.current;
+    if (!animate || matchMedia("(prefers-reduced-motion: reduce)").matches) { setView(to); return; }
+    const start = performance.now();
+    const step = (now: number) => {
+      const p = Math.min(1, (now - start) / 180), e = easeOut(p);
+      setView({ scale: from.scale + (to.scale - from.scale) * e, x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e });
+      if (p < 1) tween.current = requestAnimationFrame(step);
+    };
+    tween.current = requestAnimationFrame(step);
+  };
+  const zoomTo = (target: number) => {
+    const v = viewRef.current, z = clampZoom(target), k = z / v.scale, cx = size.w / 2, cy = size.h / 2;
+    moveTo({ scale: z, x: cx - (cx - v.x) * k, y: cy - (cy - v.y) * k });
+  };
+  const panBy = (dx: number, dy: number) => { const v = viewRef.current; moveTo({ ...v, x: v.x + dx, y: v.y + dy }); };
+  const commitZoom = () => {
+    const n = parseFloat((zoomDraft ?? "").replace(",", "."));
+    if (Number.isFinite(n) && n > 0) zoomTo(n / 100);
+    setZoomDraft(null);
+  };
+  const percent = Math.round(view.scale * 100);
+
   const drag = useRef<{ x: number; y: number } | null>(null);
   const nearest = (px: number, py: number) => {
     let best = -1, bestD = 64;
@@ -102,14 +153,21 @@ export function GraphView({ project, chats }: { project: string; chats: [string,
     return best;
   };
 
-  const build = () => { setBuilding(true); setError(""); refreshGraph(project).catch((e) => { setBuilding(false); setError(String(e)); }); };
+  const build = () => { wasBuilding.current = true; setDone(false); setBuilding(true); setError(""); refreshGraph(project).catch((e) => { setBuilding(false); setError(String(e)); }); };
 
   return (
     <div className="graph-view">
-      <section className="graph-canvas" aria-label={t("Code graph")}>
+      <section className="graph-canvas" aria-label={t("Code graph")} data-building={building || undefined}>
         {graph ? (
-          <canvas ref={canvas} style={{ width: size.w, height: size.h }}
-            onPointerDown={(e) => { drag.current = { x: e.clientX, y: e.clientY }; e.currentTarget.setPointerCapture(e.pointerId); }}
+          <canvas ref={canvas} style={{ width: size.w, height: size.h }} tabIndex={0}
+            onKeyDown={(e) => {
+              const pan: Record<string, [number, number]> = { ArrowLeft: [PAN_STEP, 0], ArrowRight: [-PAN_STEP, 0], ArrowUp: [0, PAN_STEP], ArrowDown: [0, -PAN_STEP] };
+              if (pan[e.key]) { e.preventDefault(); panBy(...pan[e.key]); }
+              else if (e.key === "+" || e.key === "=") zoomTo(view.scale * ZOOM_STEP);
+              else if (e.key === "-") zoomTo(view.scale / ZOOM_STEP);
+              else if (e.key === "0") moveTo({ scale: 1, x: 0, y: 0 });
+            }}
+            onPointerDown={(e) => { cancelAnimationFrame(tween.current); drag.current = { x: e.clientX, y: e.clientY }; e.currentTarget.setPointerCapture(e.pointerId); }}
             onPointerUp={() => { drag.current = null; }}
             onPointerMove={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
@@ -123,14 +181,33 @@ export function GraphView({ project, chats }: { project: string; chats: [string,
             }}
             onPointerLeave={() => setHover(null)}
             onWheel={(e) => {
+              cancelAnimationFrame(tween.current);
               const r = e.currentTarget.getBoundingClientRect();
               const k = Math.exp(-e.deltaY * 0.0015), px = e.clientX - r.left, py = e.clientY - r.top;
-              setView((v) => ({ scale: Math.min(20, Math.max(0.3, v.scale * k)), x: px - (px - v.x) * k, y: py - (py - v.y) * k }));
+              setView((v) => ({ scale: clampZoom(v.scale * k), x: px - (px - v.x) * k, y: py - (py - v.y) * k }));
             }} />
         ) : (
           <div className="graph-empty">
             <p>{graph === undefined && !error ? t("Loading graph…") : t("This project has no code graph yet.")}</p>
             {graph === null && <button type="button" className="btn btn-primary" disabled={building} onClick={build}>{building ? t("Building…") : t("Build graph")}</button>}
+          </div>
+        )}
+        <div className="graph-sweep" aria-hidden="true" />
+        {graph && (
+          <div className="graph-tools" role="group" aria-label={t("Zoom level")}>
+            <button type="button" aria-label={t("Zoom out")} title={t("Zoom out")} disabled={view.scale <= MIN_ZOOM} onClick={() => zoomTo(view.scale / ZOOM_STEP)}><Icon name="minus" /></button>
+            <input className="tabular-nums" inputMode="numeric" aria-label={t("Zoom level")} value={zoomDraft ?? `${percent}%`}
+              onFocus={(e) => { setZoomDraft(String(percent)); e.currentTarget.select(); }}
+              onChange={(e) => setZoomDraft(e.target.value.replace(/[^\d.,]/g, ""))}
+              onBlur={commitZoom}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.currentTarget.blur();
+                else if (e.key === "Escape") { setZoomDraft(null); e.currentTarget.blur(); }
+                else if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); zoomTo(view.scale + (e.key === "ArrowUp" ? 0.1 : -0.1)); setZoomDraft(null); }
+              }} />
+            <button type="button" aria-label={t("Zoom in")} title={t("Zoom in")} disabled={view.scale >= MAX_ZOOM} onClick={() => zoomTo(view.scale * ZOOM_STEP)}><Icon name="plus" /></button>
+            <span className="graph-tools-sep" aria-hidden="true" />
+            <button type="button" aria-label={t("Reset view")} title={t("Reset view")} onClick={() => moveTo({ scale: 1, x: 0, y: 0 })}><Icon name="maximize" /></button>
           </div>
         )}
         {hover && <div className="graph-tip" style={{ left: hover.x + 12, top: hover.y + 12 }}><strong>{hover.label}</strong>{hover.file && <span className="font-mono">{hover.file}</span>}</div>}
@@ -143,8 +220,13 @@ export function GraphView({ project, chats }: { project: string; chats: [string,
             <span><i style={{ background: "var(--accent)" }} />{t("Graph: {0}", graphCount)}</span>
             <span><i style={{ background: "var(--warning)" }} />{t("Text search: {0}", textCount)}</span>
           </p>
-          {graph && <p className="graph-meta tabular-nums">{t("{0} nodes · {1} edges", graph.nodes.length, graph.edges.length)}
-            <button type="button" className="btn btn-ghost btn-icon" aria-label={t("Rebuild graph")} title={t("Rebuild graph")} disabled={building} onClick={build}><Icon name="refresh-cw" /></button></p>}
+          {graph && <p className="graph-meta tabular-nums" role="status">
+            <span>{building ? t("Building…") : done ? t("Graph rebuilt") : t("{0} nodes · {1} edges", graph.nodes.length, graph.edges.length)}</span>
+            <button type="button" className="btn btn-ghost btn-icon graph-refresh" data-state={building ? "building" : done ? "done" : "idle"}
+              aria-label={t("Rebuild graph")} title={t("Rebuild graph")} disabled={building} onClick={build}>
+              <span className="graph-refresh-icon is-refresh"><Icon name="refresh-cw" /></span>
+              <span className="graph-refresh-icon is-done"><Icon name="check" /></span>
+            </button></p>}
         </div>
         {searches.length === 0 ? <p className="graph-note">{t("Searches from this project’s chats show up here as agents run them.")}</p> : (
           <ol className="graph-list">
