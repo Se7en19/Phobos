@@ -97,6 +97,7 @@ export default {
   "Models": ["Modelos","模型","मॉडल","النماذج"],
   "Project instructions": ["Instrucciones del proyecto","项目说明","प्रोजेक्ट के निर्देश","تعليمات المشروع"],
   "Automation hooks": ["Hooks de automatización","自动化钩子","ऑटोमेशन हुक","خطافات الأتمتة"],
+  "Loading Phobos": ["Cargando Phobos","正在加载 Phobos","Phobos लोड हो रहा है","جارٍ تحميل Phobos","Cargando Phobos"],
   "Skip": ["Omitir","跳过","छोड़ें","تخطّي","Saltar"],
   "Multi-provider agent orchestrator": ["Coordina agentes de varios proveedores","统一调度多个提供商的智能体","कई प्रदाताओं के एजेंट एक साथ चलाएँ","نسّق عمل وكلاء من عدة مقدّمي خدمة"],
   "Phobos mark": ["Logotipo de Phobos","Phobos 标志","Phobos का लोगो","شعار Phobos"],

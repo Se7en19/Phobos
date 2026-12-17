@@ -610,6 +610,21 @@ kbd.keycap {
       100% { opacity: 1; transform: translateY(0); }
     }
     .anim-word { animation: wordmark-fade 1.5s var(--ease) forwards; text-align: center; }
+    /* Barra de progreso estilo iOS: cápsula de 4 px, relleno con borde redondeado, sin borde ni sombra. */
+    .splash-progress {
+      width: 176px;
+      height: 4px;
+      margin-top: 12px;
+      border-radius: 9999px;
+      background: var(--surface-highest);
+      overflow: hidden;
+    }
+    .splash-progress-fill {
+      width: 0;
+      height: 100%;
+      border-radius: 9999px;
+      background: var(--accent);
+    }
 
     
 /* --- Composer (3a._chat_mode_empty) --- */

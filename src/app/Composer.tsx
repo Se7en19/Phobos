@@ -1,4 +1,5 @@
 import { t } from "@/state/i18n";
+import { copyText, openContextMenu } from "../ui/ContextMenu";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Icon } from "../ui/Icon";
@@ -218,13 +219,13 @@ export function Composer({ project, recent, user, providers, agent, access, setA
         {(files.length > 0 || pasted.length > 0) && (
           <ul className="tray-files" aria-label={t("Attachments")}>
             {pasted.map((x, i) => (
-              <li key={x.path} className="tray-file" title={t("Pasted image")}>
+              <li key={x.path} className="tray-file" title={t("Pasted image")} onContextMenu={(e) => openContextMenu(e, [{ label: t("Preview image {0}", i + 1), onSelect: () => setPreview(x.url) }, { label: t("Remove image {0}", i + 1), danger: true, onSelect: () => dropImage(x.path) }])}>
                 <button type="button" className="tray-image-open" aria-label={t("Preview image {0}", i + 1)} onClick={() => setPreview(x.url)}><img src={x.url} alt="" /><span>{t("Image {0}", i + 1)}</span></button>
                 <button type="button" aria-label={t("Remove image {0}", i + 1)} onClick={() => dropImage(x.path)}><Icon name="x" size={12} /></button>
               </li>
             ))}
             {files.map((f) => (
-              <li key={f} className="tray-file" title={rel(project, f)}>
+              <li key={f} className="tray-file" title={rel(project, f)} onContextMenu={(e) => openContextMenu(e, [{ label: t("Copy path"), onSelect: () => copyText(f) }, { label: t("Remove {0}", baseName(f)), danger: true, onSelect: () => setFiles((c) => c.filter((x) => x !== f)) }])}>
                 <Icon name={/\.pdf$/i.test(f) ? "file-text" : "file-code"} size={14} />
                 <span>{baseName(f)}</span>
                 <button type="button" aria-label={t("Remove {0}", baseName(f))} onClick={() => setFiles((c) => c.filter((x) => x !== f))}><Icon name="x" size={12} /></button>

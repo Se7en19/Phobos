@@ -8,6 +8,7 @@ import { toast } from "../ui/toast";
 import { expandPastedText, type Msg } from "../state/chat";
 import { CopyFlight } from "@/components/ui/copy-flight";
 import { openPdf, readImage } from "../ipc";
+import { copyText, openContextMenu, withSelection } from "../ui/ContextMenu";
 
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 const baseName = (f: string) => f.slice(f.lastIndexOf("/") + 1);
@@ -28,7 +29,7 @@ export function UserMessage({ message }: { message: Extract<Msg, { role: "user" 
         </ul>
       )}
       {(text || documents.length > 0) && (
-        <div className="user-card" ref={card}>
+        <div className="user-card" ref={card} onContextMenu={(e) => openContextMenu(e, withSelection([{ label: t("Copy message"), disabled: !text, onSelect: () => copyText(expandPastedText(text, pasted ?? {})) }]))}>
         <StreamingMessage role="user" content={collapsed ? "" : text}>
           {documents.length > 0 && (
             <ul className="msg-attachments" aria-label={t("Attachments")}>

@@ -6,6 +6,7 @@ import type { IconName } from "../ui/icons";
 import { Mark } from "../ui/Mark";
 import type { Project } from "../state/projects";
 import { Menu } from "../ui/Menu";
+import { copyText, openContextMenu } from "../ui/ContextMenu";
 import { ResizablePanel } from "../ui/ResizablePanel";
 
 export type NavTarget = "chat" | "agents" | "workspaces" | "integrations" | "board" | "settings";
@@ -52,10 +53,10 @@ function Avatar({ user, size = 32 }: { user: string; size?: number }) {
   );
 }
 
-function NavRow({ on, active, icon, children }: { on: () => void; active?: boolean; icon: ReactNode; children: ReactNode }) {
+function NavRow({ on, active, icon, menu, children }: { on: () => void; active?: boolean; icon: ReactNode; menu?: (e: React.MouseEvent) => void; children: ReactNode }) {
   return (
     <a href="#" className={`nav-row${active ? " is-active" : ""}`} aria-current={active ? "page" : undefined}
-      onClick={(e) => { e.preventDefault(); on(); }}>
+      onClick={(e) => { e.preventDefault(); on(); }} onContextMenu={menu}>
       <span className="nav-icon-col">{icon}</span>
       <span style={ellipsis}>{children}</span>
     </a>
@@ -107,6 +108,10 @@ export function Sidebar(p: Props) {
                 <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
                   {p.recent.map((r) => (
                     <NavRow key={r.path} on={() => { p.setOverlay(false); p.openRecent(r); }} active={p.project?.path === r.path}
+                      menu={(e) => openContextMenu(e, [
+                        { label: t("Open project"), disabled: p.project?.path === r.path, onSelect: () => { p.setOverlay(false); p.openRecent(r); } },
+                        { label: t("Copy path"), onSelect: () => copyText(r.path) },
+                      ])}
                       icon={<Icon name={p.project?.path === r.path ? "folder-open" : "folder"} />}>{r.name}</NavRow>
                   ))}
                 </div>
@@ -116,7 +121,13 @@ export function Sidebar(p: Props) {
                 <>
                   <div className="recent-chats-heading"><span className="section-label">{t("Recent")}</span><button type="button" className="recent-chat-action" aria-label={t("New chat")} title={t("New chat")} onClick={() => { p.setOverlay(false); p.newChat(); }}><Icon name="plus" size={14} /></button></div>
                   {p.chats.length === 0 ? <div style={{ padding: "4px 8px", fontSize: 13, color: "var(--text-muted)" }}>{t("No chats yet")}</div> : p.chats.map((chat) => (
-                    <div key={chat.key} className={`recent-chat${p.activeChat === chat.key && p.active === "chat" ? " is-active" : ""}`}>
+                    <div key={chat.key} className={`recent-chat${p.activeChat === chat.key && p.active === "chat" ? " is-active" : ""}`}
+                      onContextMenu={(e) => openContextMenu(e, [
+                        { label: t("Open chat"), onSelect: () => { p.setOverlay(false); p.openChat(chat.key); } },
+                        { label: t("New chat"), onSelect: () => { p.setOverlay(false); p.newChat(); } },
+                        { label: t("Copy title"), onSelect: () => copyText(chat.title) },
+                        { label: t("Delete chat"), danger: true, disabled: chat.running, onSelect: () => p.deleteChat(chat.key) },
+                      ])}>
                       <button type="button" className="recent-chat-open" aria-current={p.activeChat === chat.key && p.active === "chat" ? "page" : undefined} title={chat.title} onClick={() => { p.setOverlay(false); p.openChat(chat.key); }}>{chat.title}</button>
                       <Menu label={t("Options for {0}", chat.title)} triggerClassName="recent-chat-action" triggerContent={<Icon name="more-horizontal" size={16} />} items={[{ label: t("Delete chat"), danger: true, disabled: chat.running, onSelect: () => p.deleteChat(chat.key) }]} />
                     </div>

@@ -7,10 +7,19 @@ import "@xterm/xterm/css/xterm.css";
 import { closeTerminal, readTerminal, resizeTerminal, startTerminal, writeTerminal, type ProviderId } from "../ipc";
 import { Icon } from "../ui/Icon";
 import { loadPrefs } from "../state/prefs";
+import { copyText, openContextMenu, type ContextItem } from "../ui/ContextMenu";
 
-export default function TerminalPane({ project, close, doctor = false, login }: { project: string; doctor?: boolean; login?: ProviderId; close: () => void }) {
+const MAX_TABS = 8;
+const basename = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
+// One shell. Stays mounted while its tab is in the background, so the session keeps running.
+// `onExit` closes a plain shell's tab when the shell ends (`exit`); sign-in and doctor keep their last output.
+function Session({ project, doctor, login, visible, onExit, extra }: { project: string; doctor?: boolean; login?: ProviderId; visible: boolean; onExit?: () => void; extra?: () => ContextItem[] }) {
   const host = useRef<HTMLDivElement>(null);
+  const shell = useRef<Terminal | null>(null);
   const [status, setStatus] = useState("Starting…");
+  const latest = useRef({ onExit, extra });
+  latest.current = { onExit, extra };
 
   useEffect(() => {
     const container = host.current!;
@@ -27,7 +36,16 @@ export default function TerminalPane({ project, close, doctor = false, login }: 
       };
     };
     theme();
+    shell.current = terminal;
     terminal.open(container);
+    const menu = (e: MouseEvent) => openContextMenu(e, [
+      { label: t("Copy"), disabled: !terminal.hasSelection(), onSelect: () => copyText(terminal.getSelection()) },
+      { label: t("Paste"), onSelect: () => void navigator.clipboard.readText().then((text) => terminal.paste(text)).catch(() => {}) },
+      { label: t("Select all"), onSelect: () => terminal.selectAll() },
+      { label: t("Clear"), separator: true, onSelect: () => terminal.clear() },
+      ...(latest.current.extra?.().map((it, n) => (n === 0 ? { ...it, separator: true } : it)) ?? []),
+    ]);
+    container.addEventListener("contextmenu", menu);
     try { terminal.loadAddon(new WebglAddon()); } catch { /* xterm keeps its native renderer */ }
     fit.fit();
     const themeObserver = new MutationObserver(theme);
@@ -74,14 +92,18 @@ export default function TerminalPane({ project, close, doctor = false, login }: 
           }));
         }
       }
-      if (active) setStatus(login ? "Sign-in finished" : doctor ? "Diagnostic finished" : "Shell exited");
       if (id === session) { id = undefined; await closeTerminal(session); }
+      if (!active) return;
+      if (login || doctor || !latest.current.onExit) setStatus(login ? "Sign-in finished" : doctor ? "Diagnostic finished" : "Shell exited");
+      else latest.current.onExit();
     })().catch(fail);
 
     return () => {
       active = false;
       if (id !== undefined) void closeTerminal(id).catch(() => {});
       id = undefined;
+      container.removeEventListener("contextmenu", menu);
+      shell.current = null;
       observer.disconnect();
       themeObserver.disconnect();
       data.dispose();
@@ -90,18 +112,90 @@ export default function TerminalPane({ project, close, doctor = false, login }: 
     };
   }, [project, doctor, login]);
 
+  useEffect(() => { if (visible) shell.current?.focus(); }, [visible]);
+
+  return (
+    <div className="terminal-session" hidden={!visible}>
+      {status && <p className="editor-terminal-status" role="status">{t(status)}</p>}
+      <div className="terminal-screen" ref={host} />
+    </div>
+  );
+}
+
+type Props = { project: string; doctor?: boolean; login?: ProviderId; close: () => void };
+
+// Doctor and sign-in: one session, no tabs.
+function Single({ project, doctor, login, close }: Props) {
   return (
     <>
       <div className="panel-head">
-        <div role="tablist" aria-label={t("Terminal sessions")} style={{ display: "flex", alignItems: "center", gap: 4, minWidth: 0 }}>
-          <button role="tab" aria-selected="true" type="button" className="btn" style={{ height: 26, padding: "0 10px", background: "var(--bg)", color: "var(--text-primary)", borderColor: "var(--border)" }}>
-            <Icon name="terminal" size={14} /><span className="font-mono" style={{ fontSize: 12 }}>{project.slice(project.lastIndexOf("/") + 1)}</span>
-          </button>
-          {status && <span className="editor-terminal-status" role="status">{t(status)}</span>}
+        <button role="tab" aria-selected="true" type="button" className="btn" style={{ height: 26, padding: "0 10px", background: "var(--bg)", color: "var(--text-primary)", borderColor: "var(--border)", minWidth: 0 }}>
+          <Icon name="terminal" size={14} /><span className="font-mono" style={{ fontSize: 12, overflow: "hidden", textOverflow: "ellipsis" }}>{basename(project)}</span>
+        </button>
+        <button className="btn btn-ghost btn-icon" style={{ width: 26, height: 26 }} type="button" aria-label={t("Close terminal")} onClick={close}><Icon name="x" size={14} /></button>
+      </div>
+      <Session project={project} doctor={doctor} login={login} visible />
+    </>
+  );
+}
+
+// Several shells in one panel, one tab each. `exit` in a shell closes its tab; the last one closes the panel.
+function Tabs({ project, close }: { project: string; close: () => void }) {
+  const next = useRef(2);
+  const [tabs, setTabs] = useState([1]);
+  const [active, setActive] = useState(1);
+  const add = () => {
+    if (tabs.length >= MAX_TABS) return;
+    const id = next.current++;
+    setTabs([...tabs, id]);
+    setActive(id);
+  };
+  const drop = (id: number) => {
+    const rest = tabs.filter((n) => n !== id);
+    if (!rest.length) return close();
+    setTabs(rest);
+    if (active === id) setActive(rest[Math.min(tabs.indexOf(id), rest.length - 1)]);
+  };
+  const keep = (id: number) => { setTabs([id]); setActive(id); };
+  const items = (id: number): ContextItem[] => [
+    { label: t("New terminal"), disabled: tabs.length >= MAX_TABS, onSelect: add },
+    { label: t("Close terminal"), separator: true, onSelect: () => drop(id) },
+    { label: t("Close others"), disabled: tabs.length < 2, onSelect: () => keep(id) },
+    { label: t("Close all"), onSelect: close },
+  ];
+  const label = (id: number) => (id === tabs[0] ? basename(project) : `${basename(project)} ${id}`);
+  const move = (e: React.KeyboardEvent) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const id = tabs[(tabs.indexOf(active) + step + tabs.length) % tabs.length];
+    setActive(id);
+    document.getElementById(`term-tab-${id}`)?.focus();
+  };
+  return (
+    <>
+      <div className="panel-head">
+        <div role="tablist" aria-label={t("Terminal sessions")} className="term-tabs" onKeyDown={move}>
+          {tabs.map((id) => (
+            <div key={id} className="term-tab" aria-selected={id === active}>
+              <button type="button" role="tab" id={`term-tab-${id}`} aria-selected={id === active} tabIndex={id === active ? 0 : -1} aria-controls={`term-pane-${id}`}
+                onClick={() => setActive(id)} onAuxClick={(e) => { if (e.button === 1) drop(id); }} onContextMenu={(e) => openContextMenu(e, items(id))}>
+                <Icon name="terminal" size={14} /><span className="font-mono">{label(id)}</span>
+              </button>
+              <button type="button" tabIndex={-1} aria-label={t("Close {0}", label(id))} onClick={() => drop(id)}><Icon name="x" size={12} /></button>
+            </div>
+          ))}
+          <button type="button" className="btn btn-ghost btn-icon" style={{ width: 26, height: 26 }} aria-label={t("New terminal")} title={t("New terminal")} disabled={tabs.length >= MAX_TABS} onClick={add}><Icon name="plus" size={14} /></button>
         </div>
         <button className="btn btn-ghost btn-icon" style={{ width: 26, height: 26 }} type="button" aria-label={t("Close terminal")} onClick={close}><Icon name="x" size={14} /></button>
       </div>
-      <div className="terminal-screen" ref={host} />
+      {tabs.map((id) => <div key={id} id={`term-pane-${id}`} role="tabpanel" aria-labelledby={`term-tab-${id}`} className="terminal-pane" hidden={id !== active}>
+        <Session project={project} visible={id === active} onExit={() => drop(id)} extra={() => items(id)} />
+      </div>)}
     </>
   );
+}
+
+export default function TerminalPane(props: Props) {
+  return props.doctor || props.login ? <Single {...props} /> : <Tabs project={props.project} close={props.close} />;
 }

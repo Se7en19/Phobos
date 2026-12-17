@@ -11,6 +11,8 @@ import { timeline, userMsg, type Msg, type Tool } from "../state/chat";
 import { CopyFlight } from "@/components/ui/copy-flight";
 import StreamingMessage from "@/components/ui/streaming-message";
 import { UserMessage } from "./Attachments";
+import { copyText, openContextMenu, withSelection } from "../ui/ContextMenu";
+import { toast } from "../ui/toast";
 
 export function NoProject({ recent, user, open, openRecent, title = t("No project open") }: { recent: Project[]; user: string; open: () => void; openRecent: (p: Project) => void; title?: string }) {
   return (
@@ -55,7 +57,12 @@ function ToolRow({ tool, running }: { tool: Tool; running: boolean }) {
   // La salida solo se enseña de comandos; de las demás herramientas, solo si fallan.
   const output = tool.command || tool.failed ? tool.output : undefined;
   return (
-    <div className="tool" data-state={tool.failed ? "failed" : running ? "running" : "done"}>
+    <div className="tool" data-state={tool.failed ? "failed" : running ? "running" : "done"}
+      onContextMenu={(e) => openContextMenu(e, withSelection([
+        ...(tool.command ? [{ label: t("Copy command"), onSelect: () => copyText(tool.command!) }] : []),
+        ...(output ? [{ label: t("Copy output"), onSelect: () => copyText(output) }] : []),
+        { label: t("Copy summary"), onSelect: () => copyText(tool.summary) },
+      ]))}>
       <div className="tool-head">
         <b>{tool.name}</b><span title={tool.summary}>{tool.summary}</span>
         {tool.command && tool.output === "" && <small>{t("No output")}</small>}
@@ -92,7 +99,10 @@ function Assistant({ m, access, onRetry }: { access: AgentAccess; m: Extract<Msg
   const turn = useRef<HTMLDivElement>(null);
   const answer = parts.flatMap((part) => ("text" in part ? [part.text.trim()] : [])).join("\n\n");
   return (
-    <div className="turn" ref={turn}>
+    <div className="turn" ref={turn} onContextMenu={(e) => openContextMenu(e, withSelection([
+      { label: t("Copy response"), disabled: !answer, onSelect: () => copyText(answer) },
+      ...(onRetry && !streaming ? [{ label: t("Retry"), onSelect: onRetry }] : []),
+    ]))}>
       {parts.map((part, i) => "text" in part
         ? <StreamingMessage key={i} content={part.text} reviewDiff={access !== "auto" && m.status === "done" && !m.local} streaming={streaming && i === parts.length - 1} />
         : <ToolRow key={i} tool={part.tool} running={streaming && part.tool.output === undefined && (!!part.tool.id || i === parts.length - 1)} />)}
@@ -125,13 +135,30 @@ function Assistant({ m, access, onRetry }: { access: AgentAccess; m: Extract<Msg
 
 function Conversation({ agent, access }: { agent: Agent; access: AccessModes }) {
   const end = useRef<HTMLDivElement>(null);
+  const area = useRef<HTMLElement>(null);
+  const copied = useRef("");
+  // Al terminar de seleccionar texto del chat (ratón o Shift+flechas) se copia solo y se avisa con las líneas.
+  function copySelection() {
+    const sel = window.getSelection();
+    const text = sel?.toString().trim() ?? "";
+    if (!text || !area.current || !sel?.anchorNode || !area.current.contains(sel.anchorNode) || text === copied.current) return;
+    copied.current = text;
+    const lines = text.split(/\r?\n/).length;
+    navigator.clipboard.writeText(text).then(() => toast(lines === 1 ? t("1 line copied!") : t("{0} lines copied!", lines), "ok", "copy"), () => toast(t("Could not copy"), "error"));
+  }
+  // Seleccionar otra cosa (o nada) rearma la copia para poder volver a copiar el mismo texto.
+  useEffect(() => {
+    const rearm = () => { if (!window.getSelection()?.toString().trim()) copied.current = ""; };
+    document.addEventListener("selectionchange", rearm);
+    return () => document.removeEventListener("selectionchange", rearm);
+  }, []);
   const n = agent.chat.messages.length;
   const last = agent.chat.messages[n - 1];
   const progress = last?.role === "assistant" ? `${last.text.length}:${last.tools.length}:${last.tools.filter((tool) => tool.output !== undefined).length}` : "";
   const pending = agent.chat.steers?.length;
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [n, progress, pending]);
   return (
-    <main className="scroll-area" style={{ padding: 24 }}>
+    <main ref={area} className="scroll-area" style={{ padding: 24 }} onMouseUp={() => setTimeout(copySelection)} onKeyUp={(e) => { if (e.shiftKey) copySelection(); }}>
       <div className="chat-col" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
         {agent.chat.messages.map((m, i) =>
           m.role === "user" ? (

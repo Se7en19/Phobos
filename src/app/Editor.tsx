@@ -11,6 +11,7 @@ import { Mark } from "../ui/Mark";
 import { toast } from "../ui/toast";
 import { Icon } from "../ui/Icon";
 import { ResizablePanel } from "../ui/ResizablePanel";
+import { copyText, openContextMenu, type ContextItem } from "../ui/ContextMenu";
 import { CodeEditor, type Cursor, type Selection } from "./CodeEditor";
 import { FollowUps } from "./FollowUps";
 import "../styles/editor.css";
@@ -32,13 +33,14 @@ function FileBadge({ name }: { name: string }) {
 // A moon in orbit marks what the agent changed in this chat.
 const Moon = ({ label }: { label: string }) => <i className="agent-moon" role="img" aria-label={label} title={label} />;
 
-type TreeProps = { project: string; active: string | null; refresh: number; open: (path: string) => void; touched: Set<string> };
+type TreeProps = { project: string; active: string | null; refresh: number; open: (path: string) => void; touched: Set<string>; menu: (e: React.MouseEvent, path: string, directory: boolean, extra?: ContextItem[]) => void };
 
 function Folder({ entry, path, level, ...tree }: TreeProps & { entry: FileEntry; path: string; level: number }) {
   const [open, setOpen] = useState(false);
   return (
     <li>
-      <button type="button" className="editor-tree-row" style={{ paddingInlineStart: 8 + level * 12 }} aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button type="button" className="editor-tree-row" style={{ paddingInlineStart: 8 + level * 12 }} aria-expanded={open} onClick={() => setOpen(!open)}
+        onContextMenu={(e) => tree.menu(e, path, true, [{ label: open ? t("Collapse folder") : t("Expand folder"), onSelect: () => setOpen(!open) }])}>
         <Icon name={open ? "chevron-down" : "chevron-right"} size={14} /><span>{entry.name}</span>
         {!open && [...tree.touched].some((file) => file.startsWith(`${path}/`)) && <Moon label={t("Changed by the agent")} />}
       </button>
@@ -66,7 +68,7 @@ function Directory({ directory, level, ...tree }: TreeProps & { directory: strin
         const path = directory ? `${directory}/${entry.name}` : entry.name;
         return entry.directory ? <Folder key={path} entry={entry} path={path} level={level} {...tree} /> : (
           <li key={path}>
-            <button type="button" className="editor-tree-row" style={{ paddingInlineStart: 8 + level * 12 }} aria-current={tree.active === path || undefined} onClick={() => tree.open(path)}>
+            <button type="button" className="editor-tree-row" style={{ paddingInlineStart: 8 + level * 12 }} aria-current={tree.active === path || undefined} onClick={() => tree.open(path)} onContextMenu={(e) => tree.menu(e, path, false)}>
               <FileBadge name={entry.name} /><span>{entry.name}</span>
               {tree.touched.has(path) && <Moon label={t("Changed by the agent")} />}
             </button>
@@ -221,6 +223,24 @@ export default function Editor({ project, workspace, update, openProject, recent
     </div>
   );
   const path = project.path;
+  const copyPaths = (file: string): ContextItem[] => [
+    { label: t("Copy path"), separator: true, onSelect: () => copyText(`${path}/${file}`) },
+    { label: t("Copy relative path"), onSelect: () => copyText(file) },
+  ];
+  const treeMenu = (e: React.MouseEvent, file: string, directory: boolean, extra: ContextItem[] = []) => openContextMenu(e, [
+    ...(directory ? extra : [
+      { label: t("Open"), onSelect: () => void openDocument(file) },
+      { label: t("Ask Phobos about this file"), onSelect: () => { void openDocument(file); setPanels((p) => ({ ...p, agent: true })); } },
+    ]),
+    ...copyPaths(file),
+    { label: t("Refresh files"), onSelect: () => setRefresh((n) => n + 1) },
+  ]);
+  const tabMenu = (e: React.MouseEvent, file: string) => openContextMenu(e, [
+    { label: t("Close"), onSelect: () => closeDocument(file) },
+    { label: t("Close others"), disabled: workspace.files.length < 2, onSelect: () => workspace.files.filter((f) => f.path !== file).forEach((f) => closeDocument(f.path)) },
+    { label: t("Close all"), onSelect: () => workspace.files.forEach((f) => closeDocument(f.path)) },
+    ...copyPaths(file),
+  ]);
 
   async function openDocument(filePath: string) {
     const id = ++request.current;
@@ -282,8 +302,8 @@ export default function Editor({ project, workspace, update, openProject, recent
                 <button type="button" className="btn btn-ghost btn-icon" style={{ width: 24, height: 24 }} aria-label={t("Refresh files")} onClick={() => setRefresh((n) => n + 1)}><Icon name="refresh-cw" size={14} /></button>
               </div>
             </div>
-            <div className="editor-tree scroll-area" aria-label={t("Project files")}>
-              <Directory project={path} active={workspace.active} refresh={refresh} directory="" level={0} open={openDocument} touched={touched} />
+            <div className="editor-tree scroll-area" aria-label={t("Project files")} onContextMenu={(e) => openContextMenu(e, [{ label: t("Refresh files"), onSelect: () => setRefresh((n) => n + 1) }, { label: t("Copy path"), onSelect: () => copyText(path) }])}>
+              <Directory project={path} active={workspace.active} refresh={refresh} directory="" level={0} open={openDocument} touched={touched} menu={treeMenu} />
             </div>
           </ResizablePanel>
         )}
@@ -292,7 +312,7 @@ export default function Editor({ project, workspace, update, openProject, recent
             <div role="tablist" aria-label={t("Open files")} className="editor-files">
               {!current && <div className="editor-tab" aria-selected="true"><button type="button" role="tab" aria-selected="true"><Mark size={14} /><span>{t("Welcome")}</span></button></div>}
               {workspace.files.map((file) => (
-                <div className="editor-tab" key={file.path} aria-selected={file.path === workspace.active}>
+                <div className="editor-tab" key={file.path} aria-selected={file.path === workspace.active} onContextMenu={(e) => tabMenu(e, file.path)}>
                   <button type="button" role="tab" aria-selected={file.path === workspace.active} title={file.path} onClick={() => openDocument(file.path)}>
                     <FileBadge name={file.path} /><span>{basename(file.path)}</span>
                     {touched.has(file.path) && <Moon label={t("Changed by the agent")} />}

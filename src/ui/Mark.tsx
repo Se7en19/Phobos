@@ -85,7 +85,7 @@ export function Mark({ size = 20 }: { size?: number }) {
 
 // Al arrancar, la luna recorre tres cuartos de vuelta hasta la posición del logo estático.
 export function SplashMark() {
-  const [p, setP] = useState(() => (matchMedia("(prefers-reduced-motion: reduce)").matches ? 1 : 0));
+  const [p, setP] = useState(() => (matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.hasAttribute("data-reduce-motion") ? 1 : 0));
   useEffect(() => {
     if (p >= 1) return;
     const t0 = performance.now();

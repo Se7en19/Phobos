@@ -19,6 +19,7 @@ import { UsageDialog } from "./app/UsageDialog";
 import { GraphView } from "./app/GraphView";
 import { Settings } from "./app/Settings";
 import { Toasts } from "./ui/toast";
+import { ContextMenuHost } from "./ui/ContextMenu";
 import { Agents } from "./app/Agents";
 import * as Pages from "./app/SettingsPages";
 import { matches, comboOf } from "./state/keys";
@@ -32,7 +33,7 @@ type Panels = import("./app/Editor").Panels;
 
 export default function App() {
   const prefs = usePrefs();
-  const [splash, setSplash] = useState(() => { const p = loadPrefs(); return p.launchAnimation && !p.reduceMotion; });
+  const [splash, setSplash] = useState(() => loadPrefs().launchAnimation);
   const [nav, setNav] = useState<NavTarget>("chat");
   // Settings es una ventana emergente: detrás sigue la vista desde la que se abrió.
   const under = useRef<NavTarget>("chat");
@@ -82,7 +83,8 @@ export default function App() {
   };
   if (access.codex === "auto" && trust !== "yes") access.codex = "edit";
   const agents = useAgent();
-  const [activeChats, setActiveChats] = useState<Record<string, string>>({});
+  // Cada vez que se abre un proyecto empieza con un chat nuevo; los anteriores siguen en la barra lateral.
+  const [activeChats, setActiveChats] = useState<Record<string, string>>(() => (project ? { [project.path]: `chat:${crypto.randomUUID()}` } : {}));
   const recentChats = project ? projectChats(agents.chats, project.path) : [];
   const chatKey = project ? activeChats[project.path] ?? recentChats[0]?.[0] ?? project.path : "";
   const chat = agents.chats[chatKey] || emptyChat;
@@ -134,7 +136,13 @@ export default function App() {
     return () => { active = false; };
   }, [projectPath, turnRunning, mode, nav]);
 
-  const use = (path: string) => { const r = openProject(path); setProject(r.current); setRecent(r.recent); setNav("chat"); setTaskBoard(false); };
+  const endSplash = useCallback(() => setSplash(false), []);
+  const use = (path: string) => {
+    const r = openProject(path);
+    setProject(r.current); setRecent(r.recent);
+    setActiveChats((current) => ({ ...current, [path]: `chat:${crypto.randomUUID()}` }));
+    setNav("chat"); setTaskBoard(false);
+  };
   const openChat = (key: string) => { if (project) setActiveChats((current) => ({ ...current, [project.path]: key })); setMode("chat"); setNav("chat"); setTaskBoard(false); };
   const newChat = () => openChat(`chat:${crypto.randomUUID()}`);
   const deleteChat = (key: string) => {
@@ -176,7 +184,7 @@ export default function App() {
     setTaskBoard(false);
   }
 
-  if (splash) return <Splash onDone={() => setSplash(false)} />;
+  if (splash) return <Splash ready={providers !== null} onDone={endSplash} />;
 
   const placeholder = view === "workspaces" || view === "agents";
   const showingEditor = view === "chat" && mode === "editor" && !taskBoard;
@@ -212,6 +220,7 @@ export default function App() {
   };
   return (
     <>
+      <ContextMenuHost />
       {nav === "settings" && (
       <Settings page={settingsPage} setPage={setSettingsPage} back={() => setNav(view)}>
         {settingsPage === "Connections" ? <Connections providers={providers} user={user} rescan={rescan} signIn={setSigningIn} />

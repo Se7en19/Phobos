@@ -1,4 +1,5 @@
 import { t, translateError } from "@/state/i18n";
+import { copyText, openContextMenu } from "../ui/ContextMenu";
 import { clock } from "../state/format";
 import { log, useLog } from "../state/log";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -225,7 +226,10 @@ export function SharedSkills({ project, skills, personalSkills, refreshPersonalS
         })}>{t("Import personal skill")}</button>
         <details>
           <summary>{t("Enabled: {0} · Imported: {1}", personalSkills.filter(([, active]) => active).length, personalSkills.length)}</summary>
-          {personalSkills.map(([name, active]) => <label className="skill-row" key={name}>
+          {personalSkills.map(([name, active]) => <label className="skill-row" key={name} onContextMenu={(e) => openContextMenu(e, [
+            { label: active ? t("Turn off") : t("Turn on"), disabled: busy, onSelect: () => run(async () => { await setPersonalSkill(name, !active); await refreshPersonalSkills(); }) },
+            { label: t("Copy name"), onSelect: () => copyText(name) },
+          ])}>
             <input type="checkbox" checked={active} disabled={busy} onChange={() => run(async () => {
               await setPersonalSkill(name, !active);
               await refreshPersonalSkills();
